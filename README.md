@@ -17,6 +17,10 @@ read-only public link.
 
 ## Quick start (Claude Code)
 
+The repository is private: accept the GitHub invite first, and sign in to GitHub on your machine
+(`gh auth login`, from the [GitHub CLI](https://cli.github.com)), or the clone fails with
+"could not read Username".
+
 ```
 git clone https://github.com/Yamin-Friedman/shift-roster.git
 cd shift-roster
