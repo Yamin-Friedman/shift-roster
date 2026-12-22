@@ -1,0 +1,66 @@
+# Shift roster (סידור משימות וחופשות)
+
+A Hebrew duty scheduler and leave planner for a small team, built as a single-page claude.ai Artifact.
+It schedules recurring tasks (guard duty, kitchen, patrols, …) fairly over a whole rotation, plans
+leave with an exact solver, warns about short rest and leave-morning clashes, and gives the team a
+read-only public link.
+
+## What's here
+
+| Path | Contents |
+|---|---|
+| `app/shift-roster.html` | The app. The built-in public snapshot (`<script id="pubsnap">`) is empty (`null`): no team data is included. |
+| `app/highs.js`, `app/highs.wasm` | The HiGHS solver the leave planner loads from the same folder. |
+| `CLAUDE.md` | Instructions for Claude (or another AI assistant) on how to work with the app and its data. |
+| `tools/` | Optional scripts that run the app's own code against a local copy of the database: checks, fairness totals, optimizer, patrol solver, public snapshot. |
+| `docs/architecture.html` | Diagram of the app. |
+
+## Setting it up for a new team
+
+1. Open Claude (claude.ai) and ask it to publish `app/shift-roster.html` as an Artifact, with
+   `app/highs.js` and `app/highs.wasm` as supporting files and these capabilities:
+
+   ```json
+   {"artifact": {}, "downloads": {}, "sample": {}, "user": {},
+    "db": {"rules": [
+      {"path": "", "read": "view", "write": "admin"},
+      {"path": "leavereq", "read": "admin", "write": "admin"},
+      {"path": "series", "read": "admin", "write": "admin"},
+      {"path": "leaveplans", "read": "admin", "write": "admin"},
+      {"path": "alts", "read": "admin", "write": "admin"}]}}
+   ```
+
+   The person who publishes it owns it and is the manager. Give other managers edit access from the
+   page's Share menu; everyone else gets view access or the public link.
+2. In the app: add the team (people and their qualifications such as מפקד / נהג / חובש), the task
+   types (length, people per task, rest needed after it), then the recurring tasks, then the leave
+   plan.
+3. Give Claude `CLAUDE.md` (and fill in its "Team preferences" section) whenever you want help:
+   rebuilding a week, swapping people, checking fairness, or explaining the schedule.
+4. When the schedule is ready, press **פרסום לקישור הציבורי** in the app and share the public link
+   with the team.
+
+The app only works as a published Artifact: it keeps its data in the Artifact's database.
+
+## Main rules built into the app
+
+- Rest after a task: per task type (`restH`), otherwise 2× the task length (`config.restRatio`).
+  Optional preferred rest (`restPrefH`) the optimizer aims for without warning.
+- Nights in a row per task type: `noNightRepeat` (never two) or `nightRunMax` (at most N).
+- Leave mornings: nobody on a task past 06:00 on the day they leave; people coming back are
+  available from 10:00.
+- Fairness: whole-rotation hour totals, including credit for leave and absences, plus day-by-day
+  evenness.
+- Workers can have a join date (`start`) and a leaving date (`end`). Absences whose reason starts
+  with "מחלה" show as sick in the leave views and Excel; the public view only says "לא בבסיס".
+- The leave tab and its PDF/Excel export open on the newest **approved** leave plan.
+
+## Tools
+
+```
+shift-roster.html   # the page (copy of app/shift-roster.html)
+live/               # local copy of the database: one folder per collection, one JSON file per document
+tools/              # npm install ; pip install -r requirements.txt
+```
+
+See `CLAUDE.md` for what each script does. No database contents are included in this repository.

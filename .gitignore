@@ -1,0 +1,4 @@
+node_modules/
+live*/
+*.log
+__pycache__/

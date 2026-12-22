@@ -1,0 +1,262 @@
+<title>Duty Roster Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Sans+Hebrew:wght@400;600&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: one wide operations-board diagram (scrolls sideways on phones), then a short reading guide */
+:root{
+  --bg:#f2f4f3; --paper:#ffffff; --ink:#18242a; --muted:#56656c; --line:#c9d2d1;
+  --frame:#e4eae8; --accent:#1f6f6a; --accent-soft:#d8ebe8; --ochre:#b07a1e; --ochre-soft:#f4e7cd;
+  --plat:#eaeef5; --plat-line:#9fb0c8;
+  --display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
+  --body:"IBM Plex Sans","IBM Plex Sans Hebrew",Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#11181b; --paper:#172126; --ink:#e3ebea; --muted:#9db0b2; --line:#33444a;
+  --frame:#1c292e; --accent:#5cc2b8; --accent-soft:#1d3a39; --ochre:#e0ad55; --ochre-soft:#3a2f1a;
+  --plat:#1a2230; --plat-line:#4d6285; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#11181b; --paper:#172126; --ink:#e3ebea; --muted:#9db0b2; --line:#33444a;
+  --frame:#1c292e; --accent:#5cc2b8; --accent-soft:#1d3a39; --ochre:#e0ad55; --ochre-soft:#3a2f1a;
+  --plat:#1a2230; --plat-line:#4d6285; color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.55}
+.wrap{max-width:1240px;margin:0 auto;padding-block:28px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:22px}
+header{display:grid;gap:6px}
+h1{font-family:var(--display);font-weight:700;font-size:clamp(30px,5vw,44px);letter-spacing:.01em;line-height:1.05;margin:0;text-wrap:balance}
+.lede{color:var(--muted);max-width:68ch;margin:0}
+.board{background:var(--paper);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+.board svg{display:block;width:100%;min-width:980px;height:auto}
+svg text{font-family:var(--body);fill:var(--ink)}
+svg .t{font-weight:600;font-size:15px}
+svg .s{font-size:12.5px;fill:var(--muted)}
+svg .m{font-family:var(--mono);font-size:11.5px;fill:var(--muted)}
+svg .cap{font-family:var(--display);font-weight:700;font-size:15px;letter-spacing:.08em;fill:var(--muted)}
+svg .lab{font-size:11.5px;fill:var(--accent);font-weight:600}
+svg .labo{font-size:11.5px;fill:var(--ochre);font-weight:600}
+svg .frame{fill:var(--frame);stroke:var(--line)}
+svg .mod{fill:var(--paper);stroke:var(--line)}
+svg .person{fill:var(--accent-soft);stroke:var(--accent)}
+svg .plat{fill:var(--plat);stroke:var(--plat-line)}
+svg .cap-box{fill:var(--paper);stroke:var(--plat-line)}
+svg .bench{fill:var(--ochre-soft);stroke:var(--ochre)}
+svg .benchmod{fill:var(--paper);stroke:var(--ochre)}
+svg .ar{stroke:var(--accent);stroke-width:1.6;fill:none}
+svg .aro{stroke:var(--ochre);stroke-width:1.6;fill:none;stroke-dasharray:5 4}
+svg .head{fill:var(--accent)} svg .heado{fill:var(--ochre)}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+.notes section{min-width:0}
+h2{font-family:var(--display);font-weight:700;font-size:21px;letter-spacing:.02em;margin:0 0 6px;text-wrap:balance}
+ol,ul{margin:0;padding-inline-start:20px;display:grid;gap:5px}
+.he{font-family:"IBM Plex Sans Hebrew",var(--body)}
+code{font-family:var(--mono);font-size:.88em;background:var(--frame);padding:1px 5px;border-radius:4px}
+.key{display:flex;flex-wrap:wrap;gap:16px;color:var(--muted);font-size:13px}
+.key span{display:inline-flex;align-items:center;gap:7px}
+.sw{width:14px;height:14px;border-radius:3px;border:1px solid}
+</style>
+
+<div class="wrap">
+<header>
+  <h1>Duty roster: how it fits together</h1>
+  <p class="lede">The whole app is one page. It runs in each viewer's browser and keeps its data in the artifact's shared database. Claude works on the same data from this chat and tests changes by running the page's own code before anything is saved.</p>
+</header>
+
+<div class="board" role="img" aria-label="Architecture diagram: users at the top, the page and its modules in the middle, platform capabilities at the bottom, and Claude's workbench on the right.">
+<svg viewBox="0 0 1200 800" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="aho" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="heado" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+
+  <!-- People -->
+  <text class="cap" x="20" y="20">WHO OPENS IT</text>
+  <rect class="person" x="40" y="32" width="250" height="62" rx="8"/>
+  <text class="t" x="56" y="57">Manager</text>
+  <text class="s" x="56" y="78">Owner and editors · full access</text>
+  <rect class="person" x="330" y="32" width="250" height="62" rx="8"/>
+  <text class="t" x="346" y="57">Team members</text>
+  <text class="s" x="346" y="78">Signed in, view only</text>
+  <rect class="person" x="620" y="32" width="250" height="62" rx="8"/>
+  <text class="t" x="636" y="57">Public-link visitors</text>
+  <text class="s" x="636" y="78">No account or database access</text>
+
+  <path class="ar" d="M165 94 V128" marker-end="url(#ah)"/>
+  <text class="lab" x="173" y="117">edits everything</text>
+  <path class="ar" d="M455 94 V128" marker-end="url(#ah)"/>
+  <text class="lab" x="463" y="117">reads tasks + approved leave</text>
+  <path class="ar" d="M745 94 V128" marker-end="url(#ah)"/>
+  <text class="lab" x="753" y="117">reads the built-in copy</text>
+
+  <!-- The page -->
+  <rect class="frame" x="20" y="132" width="880" height="420" rx="10"/>
+  <text class="cap" x="40" y="160">THE PAGE · shift-roster.html · RUNS IN THE BROWSER</text>
+
+  <rect class="mod" x="40" y="176" width="265" height="170" rx="7"/>
+  <text class="t" x="56" y="200">Live data</text>
+  <text class="s" x="56" y="222">Subscribes to every collection</text>
+  <text class="s" x="56" y="240">and redraws on each change</text>
+  <text class="s" x="56" y="264">Task series → individual shifts</text>
+  <text class="s" x="56" y="282">(rebuilt every 30 min, manager only)</text>
+  <text class="m" x="56" y="308">onSnapshot · ensureSeries</text>
+  <text class="m" x="56" y="326">dowSlots · skip · win</text>
+
+  <rect class="mod" x="320" y="176" width="265" height="170" rx="7"/>
+  <text class="t" x="336" y="200">Rules and checks</text>
+  <text class="s" x="336" y="222">Who is available: leave plan,</text>
+  <text class="s" x="336" y="240">absences, joiners from 10:00</text>
+  <text class="s" x="336" y="258">Rest after each task type</text>
+  <text class="s" x="336" y="276">No second night in a row</text>
+  <text class="s" x="336" y="294">Leave-morning and overlap flags</text>
+  <text class="m" x="336" y="320">unavailAt · restAfter · issues</text>
+
+  <rect class="mod" x="600" y="176" width="280" height="170" rx="7"/>
+  <text class="t" x="616" y="200">Assignment</text>
+  <text class="s" x="616" y="222">Rank candidates for a slot</text>
+  <text class="s" x="616" y="240">Auto-fill empty slots</text>
+  <text class="s" x="616" y="258">Optimizer weighs rest, fairness</text>
+  <text class="s" x="616" y="276">(with leave credit), day-by-day</text>
+  <text class="s" x="616" y="294">evenness, leave mornings</text>
+  <text class="m" x="616" y="320">rank · autoFill · optimize</text>
+
+  <rect class="mod" x="40" y="362" width="265" height="170" rx="7"/>
+  <text class="t" x="56" y="386">Leave planner</text>
+  <text class="s" x="56" y="408">Leave requests, people on base</text>
+  <text class="s" x="56" y="426">per day, pinned days</text>
+  <text class="s" x="56" y="444">Solver drafts a plan</text>
+  <text class="s" x="56" y="462">Approving copies it to the</text>
+  <text class="s" x="56" y="480">team-readable mirror</text>
+  <text class="m" x="56" y="506">leaveplans → leavepub</text>
+
+  <rect class="mod" x="320" y="362" width="265" height="170" rx="7"/>
+  <text class="t" x="336" y="386">Views and sharing</text>
+  <text class="s" x="336" y="408">Task board and timeline</text>
+  <text class="s" x="336" y="426">Summary chips for problems</text>
+  <text class="s" x="336" y="444">Fairness totals per person</text>
+  <text class="s" x="336" y="462">Day image, leave PDF,</text>
+  <text class="s" x="336" y="480">a picture per task lane</text>
+  <text class="m" x="336" y="506">boardGroups · leaveCredits</text>
+
+  <rect class="mod" x="600" y="362" width="280" height="170" rx="7"/>
+  <text class="t" x="616" y="386">Public copy</text>
+  <text class="s" x="616" y="408">Builds a snapshot of what</text>
+  <text class="s" x="616" y="426">viewers may see: upcoming</text>
+  <text class="s" x="616" y="444">shifts, names, approved leave,</text>
+  <text class="s" x="616" y="462">pictures. Embeds it in the page</text>
+  <text class="s" x="616" y="480">and republishes</text>
+  <text class="m" x="616" y="506">pubsnap · loadPublicCopy</text>
+
+  <!-- Platform -->
+  <path class="ar" d="M170 552 V598" marker-start="url(#ah)" marker-end="url(#ah)"/>
+  <text class="lab" x="178" y="580">live sync and writes</text>
+  <path class="ar" d="M415 552 V598" marker-end="url(#ah)"/>
+  <path class="ar" d="M550 552 V598" marker-end="url(#ah)"/>
+  <path class="ar" d="M685 552 V598" marker-end="url(#ah)"/>
+  <path class="ar" d="M820 552 V598" marker-end="url(#ah)"/>
+
+  <rect class="plat" x="20" y="602" width="880" height="178" rx="10"/>
+  <text class="cap" x="40" y="628">CLAUDE.AI ARTIFACT PLATFORM</text>
+
+  <rect class="cap-box" x="40" y="642" width="300" height="122" rx="7"/>
+  <text class="t" x="56" y="666">Shared database</text>
+  <text class="m" x="56" y="688">workers · tasktypes · shifts</text>
+  <text class="m" x="56" y="706">series · config · art</text>
+  <text class="m" x="56" y="724">leaveplans · leavereq  (admin)</text>
+  <text class="m" x="56" y="742">leavepub  (everyone)</text>
+
+  <rect class="cap-box" x="355" y="642" width="120" height="122" rx="7"/>
+  <text class="t" x="369" y="666">User</text>
+  <text class="s" x="369" y="688">Is this the</text>
+  <text class="s" x="369" y="706">manager?</text>
+
+  <rect class="cap-box" x="490" y="642" width="120" height="122" rx="7"/>
+  <text class="t" x="504" y="666">Claude</text>
+  <text class="s" x="504" y="688">Draws each</text>
+  <text class="s" x="504" y="706">day's task</text>
+  <text class="s" x="504" y="724">pictures</text>
+
+  <rect class="cap-box" x="625" y="642" width="120" height="122" rx="7"/>
+  <text class="t" x="639" y="666">Downloads</text>
+  <text class="s" x="639" y="688">Saves the day</text>
+  <text class="s" x="639" y="706">image and</text>
+  <text class="s" x="639" y="724">leave PDF</text>
+
+  <rect class="cap-box" x="760" y="642" width="120" height="122" rx="7"/>
+  <text class="t" x="774" y="666">Republish</text>
+  <text class="s" x="774" y="688">Saves a new</text>
+  <text class="s" x="774" y="706">version of</text>
+  <text class="s" x="774" y="724">the page</text>
+
+  <!-- Claude's workbench -->
+  <rect class="bench" x="930" y="132" width="250" height="648" rx="10"/>
+  <text class="cap" x="948" y="160">CLAUDE, IN THIS CHAT</text>
+
+  <rect class="benchmod" x="948" y="176" width="214" height="112" rx="7"/>
+  <text class="t" x="962" y="200">Local mirror</text>
+  <text class="s" x="962" y="222">A copy of every</text>
+  <text class="s" x="962" y="240">collection, kept in step</text>
+  <text class="s" x="962" y="258">with each save</text>
+
+  <rect class="benchmod" x="948" y="304" width="214" height="148" rx="7"/>
+  <text class="t" x="962" y="328">Simulations</text>
+  <text class="s" x="962" y="350">Runs the page's own code</text>
+  <text class="s" x="962" y="368">headless on the mirror:</text>
+  <text class="s" x="962" y="386">fixes, rest and leave-</text>
+  <text class="s" x="962" y="404">morning checks, totals</text>
+  <text class="m" x="962" y="430">jsdom · fix2 · loadtest2</text>
+
+  <rect class="benchmod" x="948" y="468" width="214" height="130" rx="7"/>
+  <text class="t" x="962" y="492">Saving</text>
+  <text class="s" x="962" y="514">Writes only what changed,</text>
+  <text class="s" x="962" y="532">and only when you say so.</text>
+  <text class="s" x="962" y="550">Each write is pinned to</text>
+  <text class="s" x="962" y="568">the version it read</text>
+
+  <rect class="benchmod" x="948" y="614" width="214" height="150" rx="7"/>
+  <text class="t" x="962" y="638">Public link update</text>
+  <text class="s" x="962" y="660">Rebuilds the snapshot</text>
+  <text class="s" x="962" y="678">from the mirror and</text>
+  <text class="s" x="962" y="696">publishes the page,</text>
+  <text class="s" x="962" y="714">with any code changes</text>
+  <text class="m" x="962" y="740">mkpub24 → v138</text>
+
+  <path class="aro" d="M928 380 H904" marker-end="url(#aho)"/>
+  <path class="aro" d="M928 532 C915 532 915 690 904 690" marker-end="url(#aho)"/>
+  <path class="aro" d="M928 700 H904" marker-end="url(#aho)"/>
+</svg>
+</div>
+
+<div class="key">
+  <span><i class="sw" style="background:var(--accent-soft);border-color:var(--accent)"></i>People</span>
+  <span><i class="sw" style="background:var(--frame);border-color:var(--line)"></i>Code inside the page</span>
+  <span><i class="sw" style="background:var(--plat);border-color:var(--plat-line)"></i>Platform services the page is granted</span>
+  <span><i class="sw" style="background:var(--ochre-soft);border-color:var(--ochre)"></i>Claude's side, dashed arrows</span>
+</div>
+
+<div class="notes">
+  <section>
+    <h2>Who sees what</h2>
+    <ul>
+      <li>The manager gets the full app: editing, the leave planner, leave requests and task series.</li>
+      <li>Team members read tasks, people and the approved leave from the <code>leavepub</code> mirror. Draft plans and requests stay private.</li>
+      <li>Public-link visitors never touch the database. They see the snapshot built into the page at the last publish, so the public link changes only when it is republished.</li>
+    </ul>
+  </section>
+  <section>
+    <h2>How a change travels</h2>
+    <ol>
+      <li>You ask for a change, for example a leave swap.</li>
+      <li>Claude applies it to a copy of the mirror and runs the page's checks and optimizer on it.</li>
+      <li>You see the result. Nothing is saved until you approve.</li>
+      <li>The changed rows are written. Open copies of the app update straight away.</li>
+      <li>When you say so, the public snapshot is rebuilt and the page republished.</li>
+    </ol>
+  </section>
+  <section>
+    <h2>Where the rules live</h2>
+    <ul>
+      <li>Task types hold their own settings: rest hours after the task, standby weight, no second night in a row.</li>
+      <li>Settings hold the optimizer weights, such as day-by-day evenness.</li>
+      <li>Because Claude's simulations load the same page file, a rule added to the app also applies in every check Claude runs.</li>
+    </ul>
+  </section>
+</div>
+</div>

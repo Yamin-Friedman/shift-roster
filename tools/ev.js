@@ -1,0 +1,17 @@
+process.env.TZ='Asia/Jerusalem';
+const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=require('path');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const R=process.argv[2],ID=process.argv[3];
+const store={workers:{},tasktypes:{},shifts:{},config:{},leaveplans:{},leavereq:{},series:{},art:{},leavepub:{}};
+for(const c of ['workers','tasktypes','shifts','config','leaveplans','series','leavereq']) for(const f of fs.readdirSync(path.join(R,c))) store[c][f.slice(0,-5)]=JSON.parse(fs.readFileSync(path.join(R,c,f)));
+const clone=o=>JSON.parse(JSON.stringify(o));const subs={};const emit=c=>(subs[c]||[]).forEach(f=>f());
+const snap=c=>({docs:Object.entries(store[c]||{}).map(([id,d])=>({id,exists:true,data:()=>clone(d)})),metadata:{fromCache:false}});
+const writes={};
+const docRef=(c,id)=>({id,set:async d=>{if(c==='shifts')writes[id]=clone(d);(store[c]=store[c]||{})[id]=clone(d);setTimeout(()=>emit(c),0)},delete:async()=>{},onSnapshot:f=>{setTimeout(()=>{const d=store[c]?.[id];f({id,exists:!!d,data:()=>d&&clone(d),metadata:{fromCache:false}})},5);return()=>{}}});
+const db={collection:c=>({doc:id=>docRef(c,id||Math.random().toString(36).slice(2)),onSnapshot:f=>{const g=()=>f(snap(c));(subs[c]=subs[c]||[]).push(g);setTimeout(g,5);return()=>{}}}),doc:p=>{const [c,id]=p.split('/');return docRef(c,id)}};
+(async()=>{const vc=new VirtualConsole();
+  const dom=new JSDOM('<!doctype html><html><head></head><body>'+fs.readFileSync('../shift-roster.html','utf8')+'</body></html>',{url:'https://x.test/',runScripts:'dangerously',pretendToBeVisual:true,virtualConsole:vc,beforeParse(w){w.claude={use:async k=>k==='db'?db:k==='user'?{isOwner:async()=>true,canEdit:async()=>true}:null}}});
+  const w=dom.window;await sleep(2500);w.eval('S.canWrite=true;S.preview=false');
+  console.log(w.eval(process.argv[3]));process.exit(0);
+  console.log(w.eval(`JSON.stringify(rank(S.shifts['${ID}'],'',buildCtx(),0).map(r=>r.w.name+':'+(r.blocked||('def '+r.deficit.toFixed(1)))))`));
+  await w.eval(`autoFill(['${ID}'],false,null,'')`);await sleep(500);
+  console.log('written',JSON.stringify(writes));process.exit(0)})();
