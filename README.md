@@ -15,7 +15,19 @@ read-only public link.
 | `tools/` | Optional scripts that run the app's own code against a local copy of the database: checks, fairness totals, optimizer, patrol solver, public snapshot. |
 | `docs/architecture.html` | Diagram of the app. |
 
-## Setting it up for a new team
+## Quick start (Claude Code)
+
+```
+git clone https://github.com/Yamin-Friedman/shift-roster.git
+cd shift-roster
+claude
+```
+
+Then say: **"Set up my own copy of the shift roster."** Claude Code reads `CLAUDE.md` automatically and
+publishes your own private copy of the app (with its own empty database), then helps you add your team.
+You need a claude.ai account with Claude Code signed in to it. Nothing from anyone else's team comes with it.
+
+## Setting it up by hand
 
 1. Open Claude (claude.ai) and ask it to publish `app/shift-roster.html` as an Artifact, with
    `app/highs.js` and `app/highs.wasm` as supporting files and these capabilities:

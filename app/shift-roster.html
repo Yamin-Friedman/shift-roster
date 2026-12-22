@@ -2622,7 +2622,7 @@ window.addEventListener('hashchange',()=>render());
 /* ---------- one person's leave, to send to him ----------
    A ready message with his leave periods in the approved plan (copy, or open WhatsApp with it), and a personal
    link: #leave-<workerId> opens the leave calendar with his leave highlighted (also in the public copy). */
-const APP_URL='';
+const APP_URL=''; // this copy's own artifact link (claude.ai/artifact/...); set after the first publish. Empty = messages go without the personal link.
 const leaveRoute=()=>{const m=/^#leave-([A-Za-z0-9]+)$/.exec(location.hash||'');return m?m[1]:null};
 function leaveSummary(p,w){const off=[...(p.off?.[w.id]||[])].filter(k=>!goneBy(w,k)).sort(),set=new Set(off),runs=dateRuns(off),today=dkey(Date.now());
   const wkN=off.filter(k=>dowK(k)===5&&set.has(dadd(k,1))).length;
@@ -2633,7 +2633,7 @@ function leaveSummary(p,w){const off=[...(p.off?.[w.id]||[])].filter(k=>!goneBy(
     `ביום היציאה יוצאים מ-${pad(LEAVE_FROM_H)}:00, וביום החזרה חוזרים עד ${pad(LEAVE_BACK_H)}:00.`].join('\n')}
 function leaveSendModal(wid){const ps=plansArr().filter(p=>p.status==='approved'&&p.off);const p=ps.find(x=>x.id===S.leaveSel)||ps[ps.length-1],w=S.workers[wid];
   if(!p||!w){toast('אין תוכנית חופשות מאושרת');return}
-  const base=leaveSummary(p,w),link='\n\nהחופשות שלך בלוח: '+APP_URL+'#leave-'+wid;
+  const base=leaveSummary(p,w),link=APP_URL?'\n\nהחופשות שלך בלוח: '+APP_URL+'#leave-'+wid:'';
   const dlg=openModal('שליחה ל'+w.name,`<p class="hint" style="margin-top:0">החופשות של ${esc(w.name)} בתוכנית המאושרת, כהודעה או כקובץ PDF. שניהם עומדים בפני עצמם, בלי צורך בקישור.</p>
     <label class="f">ההודעה<textarea id="ls-txt" rows="11" readonly style="width:100%;font:inherit;line-height:1.5"></textarea></label>
     <div class="chk"><label><input type="checkbox" id="ls-link"> להוסיף בסוף קישור ללוח החופשות</label></div><span class="muted" id="ls-msg" role="status"></span>`,

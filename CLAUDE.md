@@ -14,6 +14,29 @@ repository so Claude Code loads it automatically.
 - Two parts: **סידור עבודה** (duty schedule: who does which task when) and **תוכנית חופשות**
   (leave plan: who is home on which day, solved with the HiGHS solver).
 
+## Setting up a new copy
+
+When the user asks to set up their own copy (or has no artifact link yet), do this:
+
+1. Load the `artifact-capabilities` skill, then publish `app/shift-roster.html` with the Artifact tool
+   as a **new** artifact (no `url`), with `files` mapping `highs.js` → `app/highs.js` and
+   `highs.wasm` → `app/highs.wasm`, and these `capabilities`:
+   ```json
+   {"artifact": {}, "downloads": {}, "sample": {}, "user": {},
+    "db": {"rules": [
+      {"path": "", "read": "view", "write": "admin"},
+      {"path": "leavereq", "read": "admin", "write": "admin"},
+      {"path": "series", "read": "admin", "write": "admin"},
+      {"path": "leaveplans", "read": "admin", "write": "admin"},
+      {"path": "alts", "read": "admin", "write": "admin"}]}}
+   ```
+2. Set `const APP_URL=''` in `app/shift-roster.html` to the new artifact's link and republish to the
+   same URL (personal leave links in messages use it). Don't commit that change back to a shared repo.
+3. Give the user the link and walk them through the first data: qualifications (`config/main`),
+   people, task types, recurring tasks, then the leave plan. Offer to enter it for them with
+   `ArtifactData` if they paste a list.
+4. Suggest they fill in "Team preferences" below in their local `CLAUDE.md`.
+
 ## First steps in a new conversation
 
 1. Ask for the artifact link if you don't have it. Read it with the Artifact tool (`action: "read"`)
