@@ -99,6 +99,20 @@ tools/              # npm install ; pip install -r requirements.txt
 
 See `CLAUDE.md` for what each script does. No database contents are included in this repository.
 
+### Team rules, sick calls, capacity, swaps, weekly summary
+
+- **Team rules** (settings → כללי הצוות): a fixed person in a role (e.g. the standby driver, with a next-in-line and a
+  fallback qualification), at most N of a task in a row, and fill order (one task always full, shortages go to
+  another). Plus: people back from leave take the first task from the time they are back. Auto-fill follows them,
+  and the health check flags where they aren't kept.
+- **Someone can't come**: mark a person away from now until a time, and see two refill options (only his tasks, or
+  also the tasks around them) before saving.
+- **People vs places**: for each coming day (4 weeks, and inside each leave plan), people on base against how many
+  the tasks need with required and preferred rest.
+- **Swap requests**: on the public link a team member taps "לא יכול להגיע" on a shift and sends the manager a
+  WhatsApp message listing who can take it with full rest; each name is a link the manager confirms in one tap.
+- **The week ahead**: a card on the schedule screen with what needs fixing in the next 7 days, and a copyable summary.
+
 ## License and credit
 
 This app is free for anyone to use, copy, change and expand upon, including for your own team or in your own

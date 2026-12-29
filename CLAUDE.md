@@ -60,7 +60,7 @@ When the user asks to set up their own copy (or has no artifact link yet), do th
 | `tasktypes` | kind of task | `name`, `durH`, `slots` (one entry per person: a qualification id or `""`), `weight` (0 = doesn't count for fairness), `restH` (rest needed after it), `restPrefH` (preferred rest), `noNightRepeat`, `nightRunMax`, `exclQ` (qualifications that may not do it), `color`, `archived` (deleted but kept for the history: hidden from new tasks) |
 | `series` | recurring task | `typeId`, `start`, `end`, `everyH`, `durH`, `slots`, `win` {`from`,`to`} (hours of day), `skip` (indexes not to create), `exclude` (worker ids), `dowSlots` |
 | `shifts` | one task occurrence | `typeId`, `start`, `end`, `slots` [{`q`,`w`,`lk`}] (qualification, worker id, locked), `seriesId`, `seriesIdx`, `note`, `exclude` |
-| `config` | `main` only | `quals` [{`id`,`name`,`short`}], `restRatio` (default rest = ratio × task length, usually 2), `prefTol`, `autoPub` (publish the public copy automatically after 3 idle minutes) |
+| `config` | `main` only | `quals` [{`id`,`name`,`short`}], `restRatio` (default rest = ratio × task length, usually 2), `prefTol`, `autoPub` (publish the public copy automatically after 3 idle minutes), `rules` (team rules: `owner` {`types`,`q`,`people`,`dual`,`fallbackQ`}, `maxRun` {`types`,`n`,`exempt`}, `order` {`first`,`last`}; `off` disables one), `returnFirst` |
 | `leaveplans` | leave plan | `name`, `status` (`approved` applies to the schedule), `start`, `days`, `off` {workerId: [dates]}, `minPresent`, `minQual`, `pins`, `maxGap`, … |
 | `leavereq` | leave request | `w`, `from`/`to` or `dow`, `kind`, `note` |
 | `leavepub`, `alts`, `art` | | mirror of the approved plan for the team, alternative schedules, artwork |

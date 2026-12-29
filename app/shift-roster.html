@@ -620,6 +620,16 @@ a.btn[aria-disabled="true"]{opacity:.4;pointer-events:none}
 .ops{list-style:none;margin:0;padding:0}.ops>li{border-top:1px solid var(--line);padding:8px 0}.ops .oh{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.ops .oh .btn{margin-inline-start:auto}
 .ops .oi{margin:4px 0 0;padding-inline-start:18px;font-size:13px;color:var(--muted);line-height:1.6}
 .bkt{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}.bkt td,.bkt th{padding:6px 4px;border-top:1px solid var(--line);text-align:start}.bkt td.r{text-align:end;white-space:nowrap}
+
+.week .wk-h{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.week .wk-h .btn{margin-inline-start:auto}.week .wk-i{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.week .hc,.cap .hc{font-size:12.5px;padding:2px 8px;border-radius:999px;background:var(--band,#f1f3ef)}.hc.b{color:var(--bad,#a3302a)}.hc.w{color:#9a5c08}.hc.ok{color:var(--ok,#23574a)}
+.cap summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.capbars{display:flex;gap:3px;align-items:flex-end;height:96px;margin:8px 0 18px;overflow-x:auto;padding-bottom:16px}
+.capd{position:relative;flex:0 0 16px;height:80px}.capd i{position:absolute;bottom:0;left:2px;right:2px;background:#9cc5b6;border-radius:3px 3px 0 0}
+.capd.w i{background:#e9c98a}.capd.b i{background:#e3a09b}.capd b,.capd u{position:absolute;left:0;right:0;border-top:2px solid #1b201d}.capd u{border-top:2px dashed #5b645d}
+.capd span{position:absolute;top:100%;left:50%;transform:translateX(-50%) rotate(-60deg);transform-origin:center;font-size:9px;color:var(--muted);white-space:nowrap;margin-top:6px}
+.skplan{display:block;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:0 0 8px;cursor:pointer}.skplan.on{border-color:var(--accent);background:var(--band,#f6f7f3)}
+.cantb{margin-top:6px}.laterlist .cantb{margin:0 6px;padding:1px 8px;font-size:11.5px}
 </style>
 
 <div class="wrap" dir="rtl" lang="he">
@@ -753,6 +763,53 @@ const typeExcl=(s,w)=>{const x=S.types[s.typeId]?.exclQ;return !!(x&&x.length&&w
 const shiftsArr=()=>Object.values(S.shifts).filter(s=>isFinite(s.start)&&isFinite(s.end)).sort((a,b)=>a.start-b.start||(typeOf(a).name||'').localeCompare(typeOf(b).name||'','he'));
 const colorVar=i=>'var(--c'+((+i||0)%8)+')';
 
+
+/* ---------- team rules (config.rules, config.returnFirst) ----------
+   Standing rules of the team that the scheduling follows, set in the settings screen:
+   owner   {types,q,people,dual,fallbackQ}  the first person on the list who is available takes the slot q in every
+           task of these types (no qualification needed: the rule names him); with dual he may also hold another
+           slot of the same task. Available = on the team, not away, not his leave morning, not in another task at the
+           same time. When nobody on the list is, the slot needs fallbackQ instead (or keeps q).
+   maxRun  {types,n,exempt}  nobody takes more than n of these tasks back to back (each starting within an hour of
+           the previous one's end), except the people listed.
+   order   {first,last}  tasks of the "first" types are filled before all others, "last" ones after; a place a
+           "first" task can't fill is taken from a "last" task running at the same time.
+   returnFirst  someone back from leave takes the first task starting from the time he is back that day. */
+const rulesOf=k=>(cfg().rules||[]).filter(r=>r&&r.kind===k&&!r.off);
+const ruleTypes=r=>new Set(r.types||[]);
+// the slot an owner rule fills in a task: the first one asking for its qualification or its fallback
+const ownerIdx=(r,s)=>(s.slots||[]).findIndex(x=>x.q===r.q||(r.fallbackQ&&x.q===r.fallbackQ));
+// is this person free for an owner slot? list = every task that counts (shift objects with current people)
+function ownerFree(wid,s,list){const w=S.workers[wid];if(!w||w.active===false||w.noShifts)return false;
+  if(unavailAt(w,s.start,s.end)||leaveMorningOf(wid,s))return false;
+  // a standby task clashes with another standby task at the same time, a real task with another real task
+  return !list.some(o=>o.id!==s.id&&o.start<s.end&&o.end>s.start&&isFree(o)===isFree(s)&&(o.slots||[]).some(x=>x.w===wid))}
+function ownerPick(r,s,list){for(const p of r.people||[])if(ownerFree(p,s,list)&&!maxRunHit(p,s,list.filter(o=>(o.slots||[]).some(x=>x.w===p))))return p;return null}
+// length of the run of back-to-back tasks of the rule's types that s would be part of, for this person
+function runLen(r,s,tasks){const T=ruleTypes(r),L=tasks.filter(o=>o&&o.id!==s.id&&T.has(o.typeId));
+  let n=1;for(let cur=s,p;(p=L.find(o=>Math.abs(cur.start-o.end)<=H&&o.start<cur.start));cur=p)n++;
+  for(let cur=s,q;(q=L.find(o=>Math.abs(o.start-cur.end)<=H&&o.start>cur.start));cur=q)n++;return n}
+function maxRunHit(wid,s,tasks){for(const r of rulesOf('maxRun')){if(!ruleTypes(r).has(s.typeId)||(r.exempt||[]).includes(wid))continue;
+  if(runLen(r,s,tasks)>(+r.n||2))return r}return null}
+// every task of a person (free ones too), for run checks: from a context's full list
+const tasksOf=(c,wid)=>(c.fa?.[wid]||[]).map(id=>c.fs?.[id]||S.shifts[id]).filter(Boolean);
+function ruleText(r){const tn=l=>(l||[]).map(t=>S.types[t]?.name||'משימה שנמחקה').join(', ')||'—',pn=l=>(l||[]).map(w=>wName(w)).join(' ואחריו ');
+  if(r.kind==='owner')return `${pn(r.people)} תמיד ב${qualName(r.q)} ב${tn(r.types)}${r.dual?', גם כשהוא בתפקיד אחר באותה משימה':''}${r.fallbackQ?`. כשאף אחד מהם לא זמין: ${qualName(r.fallbackQ)}`:'. כשאף אחד מהם לא זמין המשבצת נשארת כרגיל'}`;
+  if(r.kind==='maxRun')return `לא יותר מ-${+r.n||2} משמרות ${tn(r.types)} ברצף${(r.exempt||[]).length?` (חוץ מ${(r.exempt||[]).map(wName).join(', ')})`:''}`;
+  if(r.kind==='order')return `${tn(r.first)} מאוישות קודם${(r.last||[]).length?`; כשחסרים אנשים החוסר עובר ל${tn(r.last)}`:''}`;
+  return ''}
+// health-check findings of the rules over a window: owner slots not held by the owner, returns that missed their task
+function ruleFindings(from,to){const out=[],all=shiftsArr();
+  for(const r of rulesOf('owner')){const T=ruleTypes(r);
+    for(const s of all){if(!T.has(s.typeId)||s.start<=from||s.start>=to)continue;const i=ownerIdx(r,s);if(i<0)continue;const p=ownerPick(r,s,all);
+      if(p&&s.slots[i].w!==p)out.push(`${fDayS(s.start)} ${fT(s.start)} ${typeOf(s).name}: ${wName(p)} אמור להיות ב${qualName(r.q)}${s.slots[i].w?` (עכשיו ${wName(s.slots[i].w)})`:''}`)}}
+  if(cfg().returnFirst)for(const w of workArr())for(const u of leaveRanges(w.id)){const back=u.e;if(back<from||back>to)continue;
+    const k=dkey(back),end=dparse(dadd(k,1)),day=all.filter(s=>S.types[s.typeId]&&!isFree(s)&&s.start>=back&&s.start<end);if(!day.length)continue;
+    const first=day[0].start,mine=day.filter(s=>(s.slots||[]).some(x=>x.w===w.id));if(mine.some(s=>s.start===first))continue;
+    const could=day.filter(s=>s.start===first).some(s=>(s.slots||[]).some((x,i)=>rank(s,x.q,buildCtx((y,j)=>y.id===s.id&&j===i),i).some(r=>r.w.id===w.id&&!r.blocked&&r.deficit<=0.01)));
+    if(could)out.push(`${w.name} חוזר מחופשה ב-${fDayS(back)} ${fT(back)}: המשימה הראשונה שלו ${mine.length?'ב-'+fT(mine[0].start):'לא באותו יום'}, אפשר כבר ב-${fT(first)}`)}
+  return out}
+
 /* ---------- core model ---------- */
 // ctx: per worker load (weighted hrs incl. offset, all time incl. planned), per-type load, intervals
 function buildCtx(skip){
@@ -763,6 +820,7 @@ function buildCtx(skip){
 }
 function ctxAdd(c,wid,s){
   if(!(wid in c.load)){c.load[wid]=0;c.tl[wid]={};c.iv[wid]=[]}
+  if(!c.fa)c.fa={};if(!c.fs)c.fs={};(c.fa[wid]||(c.fa[wid]=[])).push(s.id);c.fs[s.id]=s;
   if(isFree(s))return;
   const h=hrs(s)*wt(s);c.load[wid]+=h;c.tl[wid][s.typeId]=(c.tl[wid][s.typeId]||0)+h;c.iv[wid].push({s:s.start,e:s.end,id:s.id});
 }
@@ -1377,7 +1435,10 @@ function rank(s,q,c,skipIdx){
     const rc=restCheck(c.iv[w.id],s.start,s.end,s.id);
     const un=unavailAt(w,s.start,s.end);
     const nr=nightRepeat(s,(c.iv[w.id]||[]).map(v=>S.shifts[v.id]).filter(Boolean));
-    const blocked=inShift?'כבר במשימה הזו':rc.overlap?'משובץ במקביל':un?('לא זמין'+(un.note?' – '+un.note:'')):nr?nightMsg(s):'';
+    const mr=!inShift&&!rc.overlap&&!un&&!nr?maxRunHit(w.id,s,tasksOf(c,w.id)):null;
+    // two standby tasks (weight 0) at the same time are one too many: nobody is on two standby squads at once
+    if(!inShift&&isFree(s)&&tasksOf(c,w.id).some(o=>o.id!==s.id&&isFree(o)&&o.start<s.end&&o.end>s.start))rc.overlap=true;
+    const blocked=inShift?'כבר במשימה הזו':rc.overlap?'משובץ במקביל':un?('לא זמין'+(un.note?' – '+un.note:'')):nr?nightMsg(s):mr?`יותר מ-${+mr.n||2} ברצף (כלל צוות)`:'';
     const typeLoad=c.tl[w.id]?.[s.typeId]||0;
     const pa=prefAdj(w,s,others);
     if(!blocked&&rc.deficit<=0.01){const la=pairLookahead(w,s,c,skipIdx);pa.adj+=la.adj;pa.notes.push(...la.notes)}
@@ -1400,7 +1461,11 @@ function issues(s,i,c){
   const sl=s.slots[i];if(!sl.w) return [];
   const w=S.workers[sl.w],out=[];
   if(!w) return [{b:1,t:'העובד נמחק מהצוות'}];
-  if(sl.q&&!(w.quals||[]).includes(sl.q)) out.push({b:1,t:w.name+': אין הכשרת '+qualName(sl.q)});
+  const own=rulesOf('owner').find(r=>ruleTypes(r).has(s.typeId)&&ownerIdx(r,s)===i);
+  if(sl.q&&!(w.quals||[]).includes(sl.q)&&!(own&&(own.people||[]).includes(w.id))) out.push({b:1,t:w.name+': אין הכשרת '+qualName(sl.q)});
+  if(rulesOf('maxRun').some(r=>ruleTypes(r).has(s.typeId))){const tasks=Object.values(S.shifts).filter(o=>(o.slots||[]).some(x=>x.w===w.id)),mr=maxRunHit(w.id,s,tasks);if(mr)out.push({b:1,t:`${w.name}: יותר מ-${+mr.n||2} ${S.types[s.typeId]?.name||''} ברצף`})}
+  if(isFree(s)&&Object.values(S.shifts).some(o=>o.id!==s.id&&isFree(o)&&o.start<s.end&&o.end>s.start&&(o.slots||[]).some(x=>x.w===w.id)))out.push({b:1,t:w.name+': בשתי כוננויות באותו זמן'});
+  if(own){const p=ownerPick(own,s,Object.values(S.shifts));if(p&&p!==w.id)out.push({ru:1,t:`${wName(p)} אמור להיות כאן (כלל צוות)`})}
   const rc=restCheck(c.iv[w.id],s.start,s.end,s.id);
   if(rc.overlap) out.push({b:1,t:w.name+': משובץ במשימה חופפת'});
   if(nightRepeat(s,(c.iv[w.id]||[]).map(v=>S.shifts[v.id]).filter(Boolean))) out.push({b:1,t:w.name+': '+nightMsg(s)});
@@ -1477,7 +1542,9 @@ function optimize(others,work,iters){
       const ov=Math.max(0,Math.min(b.e,a.e+8*H)-Math.max(b.s,a.s-8*H));t+=ov/H}}return HE*t};
   const dailyC=w=>{if(!days.length)return 0;const c=cumOf(w);let t=0;for(let i=0;i<days.length;i++){const d=c[i]-dayMean[i];t+=d*d}return DE*t};
   const exMean=act.reduce((a,w)=>a+EX[w.id],0)/act.length;
-  const mov=[];work.forEach(sh=>{if(sh.start<=now||isFree(sh))return;sh.slots.forEach((x,i)=>{if(x.w&&!x.lk&&actSet.has(x.w))mov.push({sh,i})})});
+  const mov=[];work.forEach(sh=>{if(sh.start<=now||isFree(sh))return;sh.slots.forEach((x,i)=>{if(x.w&&!x.lk&&!x._r&&actSet.has(x.w))mov.push({sh,i})})});
+  // team rule "maxRun": every task of each person that the optimizer does not move (free ones and fixed ones)
+  const MR=rulesOf('maxRun').length>0,FIX={};if(MR){act.forEach(w=>FIX[w.id]=[]);for(const sh of all)(sh.slots||[]).forEach(x=>{if(x.w&&FIX[x.w]&&isFree(sh))FIX[x.w].push(sh)})}
   if(!mov.length) return;
   const tcache=new Map();
   const timeV=(w,sh)=>{const k=w+'|'+sh.id;if(tcache.has(k))return tcache.get(k);let v=0;
@@ -1498,7 +1565,8 @@ function optimize(others,work,iters){
     // equal share of the hard night hours over time
     {const dx=EX[w]-exMean;c+=20*dx*dx}
     for(const v of IV[w]) if(workSet.has(v.sh)) c-=timeV(w,v.sh)-3*lmpV(w,v.sh);return c};
-  const fits=(w,sh,i,skip)=>{if((sh.exclude||[]).includes(w))return false;if(nightRepeat(sh,IV[w].filter(v=>v!==skip).map(v=>v.sh)))return false;const W=S.workers[w],q=sh.slots[i].q;if(typeExcl(sh,W))return false;if(q&&!(W.quals||[]).includes(q))return false;
+  const fits=(w,sh,i,skip)=>{if((sh.exclude||[]).includes(w))return false;
+    if(MR&&maxRunHit(w,sh,IV[w].filter(v=>v!==skip).map(v=>v.sh).concat(FIX[w]||[])))return false;if(nightRepeat(sh,IV[w].filter(v=>v!==skip).map(v=>v.sh)))return false;const W=S.workers[w],q=sh.slots[i].q;if(typeExcl(sh,W))return false;if(q&&!(W.quals||[]).includes(q))return false;
     if(sh.slots.some((x,j)=>j!==i&&x.w===w))return false;if(unavailAt(W,sh.start,sh.end))return false;
     return !IV[w].some(v=>v!==skip&&v.s<sh.end&&v.e>sh.start)};
   const entryOf=(w,sh,i)=>IV[w].find(v=>v.sh===sh&&v.i===i);
@@ -1557,20 +1625,42 @@ async function pinAndAdjust(sid,idx,wid){
   await autoFill([...new Set([...Object.keys(ov),...near])],false,ov,wName(wid)+' שובץ וננעל'+(released?' · '+released+' שיבוצים שלו הועברו לאחרים':''));
 }
 
-async function autoFill(ids,rebuild,override,msg){
-  if(!guardWrite()) return;
-  if(!OP?.label)opBegin(msg||(rebuild?'שיבוץ מחדש':'שיבוץ אוטומטי'));
-  const set=new Set(ids);
+/* Scheduling run, in two halves so a run can be tried without saving (the sick-call helper shows two of them):
+   computeFill works out the new people for the shifts, commitFill saves them (only where nobody changed the shift
+   meanwhile) and reports. autoFill does both. */
+async function computeFill(ids,rebuild,override){
+  const set=new Set(ids),now=Date.now();
   // what each shift held when this run started: a save only goes through if nobody changed it in between
   const base={};for(const id of new Set([...ids,...Object.keys(override||{})]))if(S.shifts[id])base[id]=slotKey(S.shifts[id].slots);
   const work=ids.map(id=>override?.[id]||S.shifts[id]).filter(Boolean).map(s=>({...s,slots:(s.slots||[]).map(x=>({...x}))})).sort((a,b)=>a.start-b.start);
   if(rebuild) work.forEach(s=>s.slots.forEach(x=>{if(!x.lk)x.w=''}));
+  const others=Object.values(S.shifts).filter(s=>!set.has(s.id));
+  // team rule "owner": the named person takes his slot first; he leaves any other unlocked task at the same time
+  let ruled=0;
+  for(const r of rulesOf('owner')){const T=ruleTypes(r);
+    for(const s of work){if(s.start<=now||!T.has(s.typeId))continue;const i=ownerIdx(r,s);if(i<0||s.slots[i].lk)continue;
+      // he counts as busy only where his place is fixed (other people's shifts outside this run, locked or rule places)
+      const p=ownerPick(r,s,others.concat(work.map(o=>({...o,slots:o.slots.filter(x=>x.lk||x._r)}))));
+      if(!p){if(r.fallbackQ&&s.slots[i].w&&(r.people||[]).includes(s.slots[i].w))s.slots[i].w='';if(r.fallbackQ)s.slots[i].q=r.fallbackQ;continue}
+      if(!r.dual)s.slots.forEach((x,j)=>{if(j!==i&&x.w===p&&!x.lk)x.w=''});
+      s.slots[i]={...s.slots[i],q:r.q,w:p,lk:false,_r:1};ruled++;
+      for(const o of work)if(o!==s&&o.start<s.end&&o.end>s.start)o.slots.forEach(x=>{if(x.w===p&&!x.lk&&!x._r)x.w=''})}}
   const c=buildCtx((s)=>set.has(s.id));
   for(const s of work) s.slots.forEach(x=>x.w&&ctxAdd(c,x.w,s));
   let filled=0,forced=0,empty=0;
+  // team rule "returnFirst": people back from leave take a place in the first task starting from when they are back
+  if(cfg().returnFirst)for(const w of workArr())for(const u of leaveRanges(w.id)){const back=u.e,k=dkey(back),end=dparse(dadd(k,1));
+    const day=work.filter(s=>!isFree(s)&&s.start>=back&&s.start<end&&s.start>now);if(!day.length)continue;
+    if(work.concat(others).some(s=>!isFree(s)&&s.start>=back&&s.start<end&&(s.slots||[]).some(x=>x.w===w.id)&&s.start<=day[0].start))continue;
+    const first=day.filter(s=>s.start===day[0].start);let done=false;
+    for(const s of first){if(done)break;for(let i=0;i<s.slots.length&&!done;i++){const x=s.slots[i];if(x.w||x.lk)continue;
+      const r=rank(s,x.q,c,i).find(r=>r.w.id===w.id);if(r&&!r.blocked&&r.deficit<=0.01){x.w=w.id;x._r=1;ctxAdd(c,w.id,s);filled++;ruled++;done=true}}}}
+  // team rule "order": "first" tasks are filled before the rest, "last" ones after
+  const pr=s=>{for(const r of rulesOf('order')){if((r.first||[]).includes(s.typeId))return 0;if((r.last||[]).includes(s.typeId))return 2}return 1};
+  const ordered=work.slice().sort((a,b)=>pr(a)-pr(b)||a.start-b.start);
   // Two passes: slots that need a qualification first (across the whole period, in time order), then general slots.
   // Scarce people are placed where only they can serve, and general work is fitted around their rest.
-  for(const pass of [1,0]) for(const s of work){
+  for(const pass of [1,0]) for(const s of ordered){
     const order=s.slots.map((_,i)=>i).filter(i=>!s.slots[i].w&&(!!s.slots[i].q)===!!pass);
     for(const i of order){
       const best=rank(s,s.slots[i].q,c,i).find(r=>!r.blocked);
@@ -1580,32 +1670,92 @@ async function autoFill(ids,rebuild,override,msg){
   }
   // Repair: the first pass decides in time order and can't see later picks. Revisit every unlocked assignment
   // that is short on rest and swap in someone who would get more rest, now that the whole period is known.
-  const others=Object.values(S.shifts).filter(s=>!set.has(s.id));
   const ctxOf=()=>{const k={load:{},tl:{},iv:{}};for(const w of Object.values(S.workers)){k.load[w.id]=baseLoad(w);k.tl[w.id]={};k.iv[w.id]=[]}
     for(const s of others.concat(work)) s.slots.forEach(x=>x.w&&ctxAdd(k,x.w,s));return k};
   for(let round=0;round<3;round++){let moved=0;
-    for(const s of work) for(let i=0;i<s.slots.length;i++){const x=s.slots[i];if(!x.w||x.lk)continue;
+    for(const s of work) for(let i=0;i<s.slots.length;i++){const x=s.slots[i];if(!x.w||x.lk||x._r)continue;
       const rc=restCheck(ctxOf().iv[x.w],s.start,s.end,s.id);if(rc.deficit<=0.01)continue;
       const old=x.w;x.w='';const best=rank(s,x.q,ctxOf(),i).find(r=>!r.blocked);
       if(best&&best.deficit<rc.deficit-0.01){x.w=best.w.id;moved++}else x.w=old}
     if(!moved)break}
   toast('מחשב סידור…');await new Promise(res=>setTimeout(res,30)); // let the message paint before the heavy loop
   optimize(others,work);
+  // team rule "order": a place a "first" task could not fill comes from a "last" task at the same time
+  for(const r of rulesOf('order'))if((r.last||[]).length)for(const s of work){if(!(r.first||[]).includes(s.typeId)||s.start<=now)continue;
+    for(let i=0;i<s.slots.length;i++){if(s.slots[i].w||s.slots[i].lk)continue;
+      const from=work.filter(o=>(r.last||[]).includes(o.typeId)&&o.start<s.end&&o.end>s.start);let got=false;
+      for(const o of from){if(got)break;for(const y of o.slots){if(!y.w||y.lk||y._r)continue;const p=y.w;y.w='';
+        const k=ctxOf(),cand=rank(s,s.slots[i].q,k,i).find(z=>z.w.id===p);
+        if(cand&&!cand.blocked){s.slots[i].w=p;s.slots[i].lk=false;got=true;filled++;break}y.w=p}}
+      if(!got)break}}
   let lmc=0;{const k=ctxOf();for(const s of work) s.slots.forEach(x=>{if(x.w&&!x.lk&&restCheck(k.iv[x.w],s.start,s.end,s.id).deficit>0.01)forced++;if(x.w&&leaveMorningOf(x.w,s))lmc++})}
+  empty=work.reduce((a,s)=>a+(s.start>now?s.slots.filter(x=>!x.w).length:0),0);
+  work.forEach(s=>s.slots=s.slots.map(({_r,...x})=>x));
+  return {work,base,filled,forced,empty,lmc,ruled}}
+async function commitFill(R,msg){
   let ok=true,conf=0,saved=0;const before={},after={};
-  for(const s of work){if(!(s.id in base)||base[s.id]===slotKey(s.slots))continue;
-    const r=await saveSlots(s.id,base[s.id],s.slots);
-    if(r==='ok'){before[s.id]=JSON.parse(base[s.id]).map(([q,w,lk])=>({q,w,lk}));after[s.id]=slotKey(s.slots);saved++}
+  for(const s of R.work){if(!(s.id in R.base)||R.base[s.id]===slotKey(s.slots))continue;
+    const r=await saveSlots(s.id,R.base[s.id],s.slots);
+    if(r==='ok'){before[s.id]=JSON.parse(R.base[s.id]).map(([q,w,lk])=>({q,w,lk}));after[s.id]=slotKey(s.slots);saved++}
     else if(r==='conflict'||r==='gone')conf++;else{ok=false;break}}
   if(Object.keys(before).length)offerUndo(before,after);
-  if(!ok){toast(`השמירה נעצרה באמצע: ${saved} משמרות נשמרו (אפשר לבטל בפס למטה), השאר לא. נסו שוב.`);return}
-  const parts=msg?[msg]:[filled?'שובצו '+filled+' משבצות':'לא שובצו משבצות חדשות'];
-  if(forced) parts.push(forced+(msg?' שיבוצים':' מהן')+' בלי מנוחה מלאה – אין כרגע פתרון טוב יותר');
-  if(empty) parts.push(empty+' נשארו ריקות – אין מי שמתאים');
-  if(lmc) parts.push(lmc+' שיבוצים בבוקר של יציאה לחופשה – מסומנים בסידור');
+  if(!ok){toast(`השמירה נעצרה באמצע: ${saved} משמרות נשמרו (אפשר לבטל בפס למטה), השאר לא. נסו שוב.`);return false}
+  const parts=msg?[msg]:[R.filled?'שובצו '+R.filled+' משבצות':'לא שובצו משבצות חדשות'];
+  if(R.forced) parts.push(R.forced+(msg?' שיבוצים':' מהן')+' בלי מנוחה מלאה – אין כרגע פתרון טוב יותר');
+  if(R.empty) parts.push(R.empty+' נשארו ריקות – אין מי שמתאים');
+  if(R.lmc) parts.push(R.lmc+' שיבוצים בבוקר של יציאה לחופשה – מסומנים בסידור');
   if(conf) parts.push(conf+' משמרות שונו בינתיים על ידי מישהו אחר ולכן לא שונו כאן');
-  toast(parts.join(' · '));
-}
+  toast(parts.join(' · '));return true}
+async function autoFill(ids,rebuild,override,msg){
+  if(!guardWrite()) return;
+  if(!OP?.label)opBegin(msg||(rebuild?'שיבוץ מחדש':'שיבוץ אוטומטי'));
+  const R=await computeFill(ids,rebuild,override);await commitFill(R,msg)}
+// what a computed run changes, in words, shift by shift
+function fillChanges(R){const out=[];let moves=0;
+  for(const s of R.work){const o=S.shifts[s.id];if(!o)continue;const ch=[];
+    s.slots.forEach((x,i)=>{const a=o.slots?.[i]?.w||'',b=x.w||'';if(a!==b){moves++;ch.push(a&&b?`${wName(b)} במקום ${wName(a)}`:b?`${wName(b)} שובץ`:`${wName(a)} הוסר, נשאר ריק`)}});
+    if(ch.length)out.push(`${fDayS(s.start)} ${fT(s.start)} ${typeOf(s).name}: ${ch.join(' · ')}`)}
+  return {lines:out,moves}}
+// try a run with someone marked away, without saving anything
+async function withAway(wid,u,fn){const w=S.workers[wid],old=w.unavail;w.unavail=[...(old||[]),u];S.ver++;try{return await fn()}finally{w.unavail=old;S.ver++}}
+
+/* "Someone can't come" (sick, called away): mark him away from now until a time, and refill his tasks in that time.
+   Two ways are worked out and shown before anything is saved: refilling only his tasks, or also letting the tasks
+   around them reshuffle (fewer short-rest gaps, more people moved). */
+function sickModal(wid0){
+  const people=workArr().slice().sort((a,b)=>a.name.localeCompare(b.name,'he')),now=roundHour(Date.now());
+  const dlg=openModal('מישהו לא יכול להגיע',`<p class="hint" style="margin-top:0">מסמנים אותו כלא זמין, והאפליקציה מציעה מי ייקח את המשימות שלו. שום דבר לא נשמר עד האישור.</p>
+    <div class="row" style="flex-wrap:wrap;align-items:flex-end;gap:10px"><label class="f">מי<select id="sk-w">${people.map(w=>`<option value="${w.id}" ${w.id===wid0?'selected':''}>${esc(w.name)}</option>`).join('')}</select></label>
+    <label class="f">מ-<input type="datetime-local" id="sk-s" value="${toInput(now)}"></label><label class="f">עד<input type="datetime-local" id="sk-e" value="${toInput(now+24*H)}"></label>
+    <label class="f">סיבה<input type="text" id="sk-n" value="מחלה"></label></div><div id="sk-out" style="margin-top:12px"></div>`,
+    `<span class="muted" id="sk-msg" role="status"></span><div class="r"><button class="btn" data-close2>ביטול</button><button class="btn" id="sk-calc">חישוב</button><button class="btn primary" id="sk-go" disabled>אישור ושמירה</button></div>`);
+  dlg.querySelector('[data-close2]').onclick=closeModal;let plans=null,pick=0,ctx=null;
+  const calc=async()=>{const wid=dlg.querySelector('#sk-w').value,s=fromInput(dlg.querySelector('#sk-s').value),e=fromInput(dlg.querySelector('#sk-e').value),note=dlg.querySelector('#sk-n').value.trim();
+    const out=dlg.querySelector('#sk-out'),go=dlg.querySelector('#sk-go');go.disabled=true;
+    if(!(e>s)){out.innerHTML='<p class="muted">הסיום צריך להיות אחרי ההתחלה.</p>';return}
+    const u={s,e,note},t0=Math.max(Date.now(),s);
+    const aff=shiftsArr().filter(x=>x.end>t0&&x.start<e&&(x.slots||[]).some(y=>y.w===wid));
+    ctx={wid,u,aff};
+    if(!aff.length){plans=[];out.innerHTML=`<p>אין ל${esc(wName(wid))} משימות בזמן הזה. אפשר לשמור רק את ההיעדרות.</p>`;go.disabled=false;return}
+    out.innerHTML='<p class="muted">מחשב…</p>';
+    const ov={};for(const x of aff)ov[x.id]={...x,slots:x.slots.map(y=>y.w===wid?{...y,w:'',lk:false}:{...y})};
+    const near=shiftsArr().filter(x=>x.start>Date.now()&&x.end>s-12*H&&x.start<e+12*H).map(x=>x.id);
+    plans=[];
+    for(const [label,ids] of [['רק המשימות שלו',aff.map(x=>x.id)],['גם המשימות סביבן',[...new Set([...aff.map(x=>x.id),...near])]]]){
+      const R=await withAway(wid,u,()=>computeFill(ids,false,ov));plans.push({label,R,ch:fillChanges(R)})}
+    pick=plans[0].R.empty>plans[1].R.empty||plans[0].R.forced>plans[1].R.forced+1?1:0;
+    const card=(p,i)=>`<label class="skplan ${i===pick?'on':''}"><input type="radio" name="skp" value="${i}" ${i===pick?'checked':''}> <b>${p.label}</b> <span class="muted">· ${p.ch.moves} שינויים במשבצות${p.R.empty?` · <span style="color:var(--bad,#a3302a)">${p.R.empty} נשארות ריקות</span>`:''}${p.R.forced?` · ${p.R.forced} בלי מנוחה מלאה`:''}${p.R.lmc?` · ${p.R.lmc} בבוקר יציאה לחופשה`:''}</span>
+      <ul class="hl">${p.ch.lines.slice(0,14).map(l=>`<li>${esc(l)}</li>`).join('')}${p.ch.lines.length>14?`<li class="muted">ועוד ${p.ch.lines.length-14}</li>`:''}</ul></label>`;
+    out.innerHTML=`<p style="margin:0 0 8px"><b>${aff.length}</b> משימות של ${esc(wName(wid))} בזמן הזה. שתי אפשרויות:</p>${plans.map(card).join('')}`;
+    out.querySelectorAll('[name=skp]').forEach(r=>r.onchange=()=>{pick=+r.value;out.querySelectorAll('.skplan').forEach((l,i)=>l.classList.toggle('on',i===pick))});go.disabled=false};
+  dlg.querySelector('#sk-calc').onclick=calc;['#sk-w','#sk-s','#sk-e'].forEach(q=>dlg.querySelector(q).onchange=()=>{dlg.querySelector('#sk-go').disabled=true;dlg.querySelector('#sk-out').innerHTML=''});
+  dlg.querySelector('#sk-go').onclick=async()=>{if(!ctx||!guardWrite())return;const {wid,u}=ctx,w=S.workers[wid];closeModal();
+    opBegin(`${w.name} לא זמין ${fDayS(u.s)} ${fT(u.s)} – ${fDayS(u.e)} ${fT(u.e)}`);
+    if(!(await save('workers',wid,{...w,unavail:[...(w.unavail||[]),u]})))return;
+    if(!plans.length){toast('ההיעדרות נשמרה');return}
+    await waitFor(()=>(S.workers[wid]?.unavail||[]).some(x=>x.s===u.s&&x.e===u.e));
+    await commitFill(plans[pick].R,`${w.name} לא זמין · ${plans[pick].ch.moves} שינויים במשבצות`);
+    toast(`נשמר. ברשימת "עדכון הצוות על שינויים" במסך הסידור אפשר לשלוח לכל מי שהשתנה לו משהו.`)}}
 
 /* ---------- data io ---------- */
 /* ---------- alternative schedules (collection "alts", managers only) ----------
@@ -1706,6 +1856,7 @@ function draw(){
   const bsc=$('#main .bscroll'),bkeep=bsc?{t:bsc.scrollTop,l:bsc.scrollLeft,k:bsc.dataset.day}:null;
   const lsc=$('#main .lvscroll'),lkeep=lsc?{t:lsc.scrollTop,l:lsc.scrollLeft,k:lsc.dataset.plan}:null;
   {const lw=leaveRoute();if(lw&&S.lvRouteSeen!==lw){S.lvRouteSeen=lw;S.view='leave';S.lvWho=lw;S.lvPubMode='cal'}}
+  {const sw=swapRoute();if(sw&&S.isOwner&&S.swapSeen!==location.hash&&S.dbState==='ok'&&Object.values(S.ready).every(Boolean)){S.swapSeen=location.hash;setTimeout(()=>swapApplyModal(sw),0)}}
   {const mw=meRoute();if(mw&&S.meRouteSeen!==mw){S.meRouteSeen=mw;S.view='schedule';S.dayMode='person';S.dayPerson=mw;ls.set('dayMode','person');ls.set('dayPerson',mw)}}
   const shr=shareRoute();document.body.classList.toggle('sharemode',!!shr);
   if(shr&&S.dbState!=='none'){m.innerHTML=S.dbState==='loading'?'<div class="empty"><h3>טוען…</h3></div>':vShareDay(shr);boardScroll(bkeep);return}
@@ -1763,35 +1914,60 @@ function vSchedule(){
   const list=inRange(),c=buildCtx();
   const pubNote='';
   let open=0,warn=0,bad=0,hours=0,miss=0,lmc=0,prs=0;
-  for(const s of list){(s.slots||[]).forEach((sl,i)=>{if(!sl.w)open++;else{hours+=hrs(s);const is=issues(s,i,c);miss+=is.filter(x=>x.i).length;if(is.some(x=>x.lm))lmc++;if(is.some(x=>x.pr))prs++;if(is.some(x=>x.b))bad++;else if(is.some(x=>!x.i&&!x.lm&&!x.pr))warn++}})}
+  for(const s of list){(s.slots||[]).forEach((sl,i)=>{if(!sl.w)open++;else{hours+=hrs(s);const is=issues(s,i,c);miss+=is.filter(x=>x.i).length;if(is.some(x=>x.lm))lmc++;if(is.some(x=>x.pr))prs++;if(is.some(x=>x.b))bad++;else if(is.some(x=>!x.i&&!x.lm&&!x.pr&&!x.ru))warn++}})}
   const sum=`<div class="summary"><span><b>${list.length}</b> משימות בטווח</span><span><b>${fH(hours)}</b> שעות אדם</span>${open?`<span class="w"><b>${open}</b> משבצות לא משובצות</span>`:''}${lmc?`<span class="b"><b>${lmc}</b> שיבוצים בבוקר של יציאה לחופשה</span>`:''}${warn?`<span class="w"><b>${warn}</b> שיבוצים עם מנוחה חסרה</span>`:''}${prs?`<span class="w"><b>${prs}</b> שיבוצים עם פחות מהמנוחה הרצויה</span>`:''}${bad?`<span class="b"><b>${bad}</b> שיבוצים שגויים</span>`:''}${miss?`<span><b>${miss}</b> בקשות שלא נענו</span>`:''}</div>`;
   if(!list.length&&S.resultMode) return rangeBar(actions)+`<div class="empty"><h3>אין משימות בטווח הזה</h3></div>`;
   if(!list.length) return rangeBar(actions)+`<div class="empty"><h3>אין משימות בטווח הזה</h3><p>הוסיפו משימה חדשה, או כמה משמרות רצופות בבת אחת (למשל שמירה של 4 שעות לאורך יממה).</p><button class="btn primary" data-w data-act="newshift">משימה חדשה</button></div>`;
-  const sumShown=S.resultMode?'':sum+healthHtml(c)+notifyHtml();
+  const sumShown=S.resultMode?'':weekHtml(c)+sum+healthHtml(c)+notifyHtml()+(S.isOwner&&!S.preview?capacityHtml(capacity(dkey(Date.now()),28),'אנשים מול משימות','4 שבועות קדימה, לפי החופשות המאושרות והמשימות המתמשכות'):'');
   if(S.mode==='people') return rangeBar(actions)+pubNote+sumShown+peopleView(list,c);
   const now=Date.now();const days={};
   for(const s of list){const k=dayStart(Math.max(s.start,S.start));(days[k]=days[k]||[]).push(s)}
   return rangeBar(actions)+pubNote+sumShown+Object.keys(days).sort((a,b)=>a-b).map(k=>`<section class="day"><h2>${fDay(+k)}<small>${days[k].length} משימות</small></h2>${days[k].map(s=>shiftRow(s,c,now)).join('')}</section>`).join('');
 }
+
+/* The week ahead in one card: what needs attention before it starts, and the fairness extremes. "Copy" makes a short
+   text of it (to keep, or to send to another manager). */
+function weekData(c){const now=Date.now(),to=now+7*24*H,list=shiftsArr().filter(s=>s.end>now&&s.start<to&&S.types[s.typeId]);
+  const d={open:0,hard:0,lm6:0,lm:0,rest:0};for(const s of list)(s.slots||[]).forEach((x,i)=>{if(!x.w){d.open++;return}
+    for(const y of issues(s,i,c)){if(y.b)d.hard++;else if(y.lm){if(s.end>dAt(dkey(leaveMorningOf(x.w,s)),6))d.lm6++;else d.lm++}else if(!y.i&&!y.pr&&!y.ru)d.rest++}});
+  d.rules=ruleFindings(now,to).length;d.cap=capacity(dkey(now),7).filter(x=>capLevel(x)!=='ok').length;
+  const act=workArr(),avg=act.reduce((a,w)=>a+(c.load[w.id]||0),0)/Math.max(1,act.length);
+  const byL=act.map(w=>({w,d:(c.load[w.id]||0)-avg})).sort((a,b)=>b.d-a.d);d.hi=byL.slice(0,2);d.lo=byL.slice(-2).reverse();
+  d.pub=publicStatus();d.notify=notifyPending().length;d.shifts=list.length;return d}
+function weekHtml(c){if(!S.isOwner||S.preview||S.altView)return '';const d=weekData(c);
+  const it=(n,t,cl)=>n?`<span class="hc ${cl}"><b>${n}</b> ${t}</span>`:'';
+  const items=[it(d.hard,'שגיאות','b'),it(d.lm6,'בבוקר יציאה אחרי 06:00','b'),it(d.open,'משבצות ריקות','w'),it(d.rest,'מנוחה חסרה','w'),it(d.rules,'כללי צוות לא נשמרים','w'),it(d.cap,'ימים עם פחות אנשים מהדרוש','w'),it(d.lm,'בבוקר יציאה עד 06:00','i'),
+    it(d.notify,'אנשים שלא עודכנו בשינויים','i'),d.pub==='changed'?'<span class="hc w">הקישור הציבורי לא עודכן</span>':''].join('');
+  const f=l=>l.map(x=>`${esc(x.w.name)} ${x.d>=0?'+':'−'}${fH(Math.abs(x.d))}`).join(', ');
+  return `<section class="panel week"><div class="wk-h"><b>השבוע הקרוב</b> <span class="muted">· ${d.shifts} משימות ב-7 הימים הבאים</span><button class="btn sm" data-act="week-copy">העתקת סיכום</button></div>
+    <div class="wk-i">${items||'<span class="hc ok">אין מה לתקן לפני השבוע</span>'}</div><p class="hint" style="margin:6px 0 0">הכי הרבה עבודה עד עכשיו: ${f(d.hi)} · הכי מעט: ${f(d.lo)} (מול הממוצע, כולל זיכוי חופשות)</p></section>`}
+function weekText(){const c=buildCtx(),d=weekData(c),now=Date.now();
+  const L=[`סיכום השבוע הקרוב (${fDayS(now)}–${fDayS(now+6*24*H)}), ${d.shifts} משימות:`];
+  const add=(n,t)=>{if(n)L.push(`• ${n} ${t}`)};add(d.hard,'שיבוצים שגויים');add(d.lm6,'שיבוצים בבוקר יציאה לחופשה אחרי 06:00');add(d.open,'משבצות ריקות');add(d.rest,'שיבוצים עם מנוחה חסרה');
+  add(d.rules,'מקרים שכללי הצוות לא נשמרים');add(d.cap,'ימים עם פחות אנשים מהדרוש');add(d.lm,'שיבוצים בבוקר יציאה לחופשה עד 06:00');add(d.notify,'אנשים שעוד לא עודכנו בשינויים');
+  if(L.length===1)L.push('• אין מה לתקן.');if(d.pub==='changed')L.push('• הקישור הציבורי לא מעודכן.');
+  L.push(`הכי הרבה עבודה: ${d.hi.map(x=>x.w.name+' +'+fH(Math.max(0,x.d))).join(', ')}. הכי מעט: ${d.lo.map(x=>x.w.name+' −'+fH(Math.abs(Math.min(0,x.d)))).join(', ')}.`);return L.join('\n')}
 /* Health check of the coming two weeks: everything the schedule flags, grouped, so nothing hides in a long list.
    Open by default when something breaks a hard rule or a task runs past 06:00 on someone's leave morning. */
 function healthHtml(c){const now=Date.now(),to=now+14*24*H;
   const list=shiftsArr().filter(s=>s.end>now&&s.start<to&&S.types[s.typeId]);
-  const g={hard:[],lm:[],lm6:[],rest:[],pref:[],open:[]};
+  const g={hard:[],lm:[],lm6:[],rest:[],pref:[],open:[],rules:[]};
   const lab=s=>`${fDayS(s.start)} ${fT(s.start)} ${typeOf(s).name}`;
   for(const s of list)(s.slots||[]).forEach((sl,i)=>{if(!sl.w){g.open.push(lab(s)+(sl.q?' ('+qualName(sl.q)+')':''));return}
     for(const x of issues(s,i,c)){if(x.b)g.hard.push(lab(s)+' · '+x.t);else if(x.lm){const late=s.end>dAt(dkey(leaveMorningOf(sl.w,s)),6);(late?g.lm6:g.lm).push(lab(s)+' · '+wName(sl.w))}
-      else if(x.pr)g.pref.push(lab(s)+' · '+x.t);else if(!x.i)g.rest.push(lab(s)+' · '+x.t)}});
-  const parts=[['hard','b','שיבוצים שגויים (הכשרה, חפיפה, לא זמין, לילות ברצף)'],['lm6','b','בבוקר של יציאה לחופשה, אחרי 06:00'],['open','w','משבצות ריקות'],['rest','w','מנוחה חסרה'],['lm','i','בבוקר של יציאה לחופשה, עד 06:00'],['pref','i','פחות מהמנוחה הרצויה']];
+      else if(x.pr)g.pref.push(lab(s)+' · '+x.t);else if(x.ru)continue;else if(!x.i)g.rest.push(lab(s)+' · '+x.t)}});
+  g.rules=ruleFindings(now,to);
+  const parts=[['hard','b','שיבוצים שגויים (הכשרה, חפיפה, לא זמין, לילות ברצף)'],['rules','w','כללי הצוות לא נשמרים'],['lm6','b','בבוקר של יציאה לחופשה, אחרי 06:00'],['open','w','משבצות ריקות'],['rest','w','מנוחה חסרה'],['lm','i','בבוקר של יציאה לחופשה, עד 06:00'],['pref','i','פחות מהמנוחה הרצויה']];
   const total=parts.reduce((a,[k])=>a+g[k].length,0);
   const badge=parts.filter(([k])=>g[k].length).map(([k,c2,t])=>`<span class="hc ${c2}"><b>${g[k].length}</b> ${t}</span>`).join('');
   return `<details class="panel health" ${g.hard.length||g.lm6.length?'open':''}><summary><b>בדיקת תקינות</b> <span class="muted">· שבועיים קדימה</span> ${total?badge:'<span class="hc ok">הכול תקין</span>'}</summary>
-    ${parts.filter(([k])=>g[k].length).map(([k,c2,t])=>`<h4 class="hh ${c2}">${t} (${g[k].length})</h4><ul class="hl">${g[k].map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`).join('')}</details>`}
+    ${parts.filter(([k])=>g[k].length).map(([k,c2,t])=>`<h4 class="hh ${c2}">${t} (${g[k].length})</h4><ul class="hl">${g[k].map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`).join('')}
+    <p style="margin:12px 0 0"><button class="btn sm" data-w data-act="sick">מישהו לא יכול להגיע…</button></p></details>`}
 function shiftRow(s,c,now){
   const t=typeOf(s),is=[];
   const slots=(s.slots||[]).map((sl,i)=>{
     const x=issues(s,i,c);is.push(...x);
-    const cls=!sl.w?'open':x.some(y=>y.b)?'bad':x.some(y=>!y.i&&!y.pr)?'warn':'';
+    const cls=!sl.w?'open':x.some(y=>y.b)?'bad':x.some(y=>!y.i&&!y.pr&&!y.ru)?'warn':'';
     const inner=`${sl.q?`<span class="q">${esc(qualName(sl.q))}</span>`:''}${sl.w?esc(wName(sl.w)):'לא משובץ'}`;
     if(S.resultMode) return `<span class="slot ${sl.w?'':'open'}">${inner}</span>`;
     return `<button class="slot ${cls}" data-w data-slot="${s.id}:${i}" title="${sl.w?'לחצו כדי להחליף, לנעול או להסיר':'לחצו כדי לבחור מי ישובץ'}">${inner}${sl.lk&&sl.w?LOCK:''}</button>`}).join('');
@@ -1873,7 +2049,7 @@ function vFair(){
 function vTeam(){
   if(S.dbState==='loading') return '<div class="empty"><h3>טוען…</h3></div>';
   const ws=workersArr(),c=buildCtx(),now=Date.now();
-  const head=`<div class="bar"><span class="grow muted">${ws.length?ws.filter(w=>w.active!==false).length+' פעילים מתוך '+ws.length:''}</span><button class="btn" data-w data-act="bulk">הוספה מרשימה</button><button class="btn primary" data-w data-act="newworker">איש צוות</button></div>`;
+  const head=`<div class="bar"><span class="grow muted">${ws.length?ws.filter(w=>w.active!==false).length+' פעילים מתוך '+ws.length:''}</span><button class="btn" data-w data-act="sick">מישהו לא יכול להגיע…</button><button class="btn" data-w data-act="bulk">הוספה מרשימה</button><button class="btn primary" data-w data-act="newworker">איש צוות</button></div>`;
   if(!ws.length) return head+`<div class="empty"><h3>הצוות עדיין ריק</h3><p>הוסיפו כל אדם עם ההכשרות שלו. אפשר גם להדביק רשימה שלמה, שורה לכל אדם: <span class="mono" style="direction:rtl">דני כהן, נהג, מפקד</span></p><div class="row" style="justify-content:center"><button class="btn primary" data-w data-act="bulk">הדבקת רשימה</button><button class="btn" data-w data-act="newworker">הוספה אחד-אחד</button></div></div>`;
   return head+`<div class="scroll"><table class="team"><thead><tr><th>שם</th><th>הכשרות</th><th>שעות (סה״כ משוקלל)</th><th>מצב כעת</th><th>אי-זמינות קרובה</th><th>העדפות</th><th>הערה</th></tr></thead><tbody>
    ${ws.map(w=>{const st=statusAt(w.id,now,c),un=(w.unavail||[]).filter(u=>u.e>now).sort((a,b)=>a.s-b.s)[0];
@@ -1883,6 +2059,39 @@ function vTeam(){
     <td class="num">${un?`<span class="mono">${fDayS(un.s)} ${fT(un.s)} – ${fDayS(un.e)} ${fT(un.e)}</span>`:'<span class="muted">—</span>'}</td><td style="font-size:13px">${esc(prefSummary(w))||'<span class="muted">—</span>'}</td><td class="muted">${esc(w.note||'')}</td></tr>`}).join('')}</tbody></table></div>`;
 }
 
+
+function ruleModal(rid){
+  const ex=(cfg().rules||[]).find(r=>r.id===rid),r={kind:'owner',types:[],q:'',people:[],dual:false,fallbackQ:'',n:2,exempt:[],first:[],last:[],...(ex?clone(ex):{})};
+  const types=Object.values(S.types).filter(t=>!t.archived).sort(byName),ppl=workArr().slice().sort((a,b)=>a.name.localeCompare(b.name,'he')),quals=cfg().quals||[];
+  const tchk=(name,sel)=>`<div class="chk">${types.map(t=>`<label><input type="checkbox" data-${name}="${t.id}" ${(sel||[]).includes(t.id)?'checked':''}> ${esc(t.name)}</label>`).join('')}</div>`;
+  const qsel=(id,v,none)=>`<select id="${id}">${none?`<option value="">${none}</option>`:''}${quals.map(q=>`<option value="${q.id}" ${v===q.id?'selected':''}>${esc(q.name)}</option>`).join('')}</select>`;
+  const psel=(i)=>`<select data-pp="${i}"><option value="">—</option>${ppl.map(w=>`<option value="${w.id}" ${r.people[i]===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select>`;
+  const dlg=openModal(ex?'עריכת כלל':'כלל חדש',`<label class="f">סוג הכלל<select id="r-kind">
+      <option value="owner" ${r.kind==='owner'?'selected':''}>אדם קבוע בתפקיד (למשל נהג קבוע)</option>
+      <option value="maxRun" ${r.kind==='maxRun'?'selected':''}>לא יותר מ-N משמרות ברצף</option>
+      <option value="order" ${r.kind==='order'?'selected':''}>סדר איוש: מה מאוישים קודם ולאן עובר חוסר</option></select></label>
+    <div data-k="owner"><label class="f">בתפקיד${qsel('r-q',r.q)}</label><p class="hint" style="margin:6px 0 4px">במשימות:</p>${tchk('rt',r.types)}
+      <p class="hint" style="margin:10px 0 4px">מי, לפי הסדר (הראשון שזמין):</p><div class="row" style="gap:6px;flex-wrap:wrap">${[0,1,2].map(psel).join('')}</div>
+      <div class="chk" style="margin-top:8px"><label><input type="checkbox" id="r-dual" ${r.dual?'checked':''}> יכול באותה משימה גם בתפקיד נוסף (למשל מפקד ונהג)</label></div>
+      <label class="f" style="margin-top:8px">כשאף אחד מהם לא זמין, המשבצת דורשת${qsel('r-fq',r.fallbackQ,'את אותו תפקיד')}</label></div>
+    <div data-k="maxRun"><label class="f">לכל היותר<input type="number" id="r-n" min="1" max="10" value="${+r.n||2}"> משמרות ברצף</label><p class="hint" style="margin:6px 0 4px">של המשימות:</p>${tchk('rm',r.types)}
+      <p class="hint" style="margin:10px 0 4px">חוץ מ:</p><div class="chk">${ppl.map(w=>`<label><input type="checkbox" data-rx="${w.id}" ${(r.exempt||[]).includes(w.id)?'checked':''}> ${esc(w.name)}</label>`).join('')}</div></div>
+    <div data-k="order"><p class="hint" style="margin:6px 0 4px">מאוישות קודם, תמיד מלאות:</p>${tchk('rf',r.first)}<p class="hint" style="margin:10px 0 4px">כשחסרים אנשים, החוסר עובר ל:</p>${tchk('rl',r.last)}</div>
+    <div class="chk" style="margin-top:10px"><label><input type="checkbox" id="r-off" ${r.off?'checked':''}> מושבת זמנית</label></div><span class="muted" id="r-msg" role="status"></span>`,
+    `${ex?'<button class="btn danger" id="r-del">מחיקה</button>':'<span></span>'}<div class="r"><button class="btn" data-close2>ביטול</button><button class="btn primary" id="r-save">שמירה</button></div>`);
+  const kind=()=>dlg.querySelector('#r-kind').value,show=()=>dlg.querySelectorAll('[data-k]').forEach(x=>x.hidden=x.dataset.k!==kind());show();
+  dlg.querySelector('#r-kind').onchange=show;dlg.querySelector('[data-close2]').onclick=closeModal;
+  const vals=a=>[...dlg.querySelectorAll(`[data-${a}]:checked`)].map(x=>x.dataset[a]);
+  const put=async list=>{closeModal();await saveCfg({...(S.cfgDoc||{}),rules:list})};
+  if(ex)arm(dlg.querySelector('#r-del'),()=>put((cfg().rules||[]).filter(x=>x.id!==rid)));
+  dlg.querySelector('#r-save').onclick=()=>{const k=kind(),m=dlg.querySelector('#r-msg');let o={id:ex?.id||'r'+Date.now().toString(36),kind:k,...(dlg.querySelector('#r-off').checked?{off:true}:{})};
+    if(k==='owner'){const people=[...dlg.querySelectorAll('[data-pp]')].map(x=>x.value).filter((v,i,l)=>v&&l.indexOf(v)===i);
+      o={...o,q:dlg.querySelector('#r-q').value,types:vals('rt'),people,dual:dlg.querySelector('#r-dual').checked,fallbackQ:dlg.querySelector('#r-fq').value};
+      if(!o.q||!o.types.length||!people.length){m.textContent='בחרו תפקיד, לפחות משימה אחת ולפחות אדם אחד';return}
+      if(o.fallbackQ===o.q)o.fallbackQ=''}
+    else if(k==='maxRun'){o={...o,n:Math.max(1,Math.round(+dlg.querySelector('#r-n').value||2)),types:vals('rm'),exempt:vals('rx')};if(!o.types.length){m.textContent='בחרו לפחות משימה אחת';return}}
+    else{o={...o,first:vals('rf'),last:vals('rl')};if(!o.first.length){m.textContent='בחרו מה מאוישים קודם';return}}
+    const list=(cfg().rules||[]).filter(x=>x.id!==o.id);const at=(cfg().rules||[]).findIndex(x=>x.id===o.id);if(at>=0)list.splice(at,0,o);else list.push(o);put(list)}}
 function vSettings(){
   const C=cfg(),types=Object.values(S.types).filter(t=>!t.archived).sort(byName);
   const sample=workArr().slice(0,3).map(w=>w.id);
@@ -1906,6 +2115,11 @@ function vSettings(){
    <h3 style="margin-top:22px">הכשרות</h3><p class="h">תפקידים שרק חלק מהצוות יכול למלא. שינוי שם לא משפיע על שיבוצים קיימים.</p>
    <div class="rows" id="quals">${C.quals.map(q=>`<div class="row"><input type="text" value="${esc(q.name)}" data-qual="${q.id}" aria-label="שם הכשרה" data-w><button class="btn danger" data-w data-delqual="${q.id}">הסרה</button></div>`).join('')}</div>
    <div class="row" style="margin-top:8px"><input type="text" id="newqual" placeholder="הכשרה חדשה, למשל קצין" aria-label="הכשרה חדשה" data-w><button class="btn" data-w data-act="addqual">הוספה</button><button class="btn primary" data-w data-act="savequals">שמירת הכשרות</button></div></section>
+  <section class="panel"><h3>כללי הצוות</h3><p class="h">כללים קבועים של הצוות שהשיבוץ האוטומטי שומר עליהם, ובדיקת התקינות מסמנת כשהם לא נשמרים.</p>
+   <ul class="typelist">${(cfg().rules||[]).map(r=>`<li><span class="grow">${esc(ruleText(r))}${r.off?' <span class="st n">מושבת</span>':''}</span><button class="btn" data-w data-act="rule-edit" data-rule="${r.id}">עריכה</button></li>`).join('')||'<li class="muted">אין עדיין כללים.</li>'}</ul>
+   <div class="chk" style="margin:8px 0"><label><input type="checkbox" id="retfirst" ${cfg().returnFirst?'checked':''} data-w> מי שחוזר מחופשה מקבל את המשימה הראשונה שמתחילה מהשעה שהוא חוזר באותו יום</label></div>
+   <p class="hint">גם בתוכנית החופשות: סוף שבוע (שישי ושבת) ניתן תמיד שלם לאותו אדם.</p>
+   <button class="btn primary" data-w data-act="rule-new">כלל חדש</button></section>
   <section class="panel"><h3>משימות מתמשכות</h3><p class="h">משימות עם התחלה וסיום (או ללא סיום). המשמרות שלהן נוצרות ${SERIES_DAYS} ימים קדימה ומתווספות עם הזמן כשהאפליקציה פתוחה.</p>
    <ul class="typelist">${Object.values(S.series||{}).sort((a,b)=>a.start-b.start).map(sr=>`<li><span class="dot" style="background:${colorVar(typeOf(sr).color)}"></span><span class="grow">${esc(seriesLabel(sr))}${sr.note?'<br><span class="muted" style="font-size:13px">'+esc(sr.note)+'</span>':''}</span><button class="btn" data-w data-series="${sr.id}">עריכה</button></li>`).join('')||'<li class="muted">אין. יוצרים אותן ב"משימה חדשה" עם סיום רחוק או בלי סיום.</li>'}</ul></section>
   ${demoCount()?`<section class="panel"><h3>נתוני הדגמה</h3><p class="h">במאגר יש ${demoCount()} רשומות הדגמה (אנשי צוות, סוגי משימות ומשימות). מחיקתן משאירה רק את מה שהזנתם בעצמכם.</p><button class="btn danger" data-w data-act="cleardemo">מחיקת נתוני ההדגמה</button></section>`:''}</div>`;
@@ -2124,7 +2338,7 @@ function vLeave(){
     return `<details class="panel cmp" open style="margin-bottom:16px"><summary><b>השוואה לתוכנית "${esc(o.name||'המאושרת')}"</b> <span class="muted">· ${so.rows.reduce((a,r)=>a+r.d,0)} → ${st.rows.reduce((a,r)=>a+r.d,0)} ימי חופשה בסך הכול · בקשות ${so.rows.reduce((a,r)=>a+r.g,0)} → ${st.rows.reduce((a,r)=>a+r.g,0)}</span></summary>
       <h4 style="margin:12px 0 6px">כמה יכולים להיות בחופשה ביום</h4><div class="scroll"><table class="team"><tr><th>תאריכים</th><th>מאושרת</th><th>הצעה</th><th></th></tr>${capRows}</table></div>
       <h4 style="margin:14px 0 6px">לפי אדם</h4><div class="scroll"><table class="team"><tr><th>שם</th><th>ימי חופשה</th><th>סופ״ש</th><th>בקשות</th><th>שינויים בתאריכים</th></tr>${rows}</table></div></details>`})();
-  return head+settings+(p.status!=='approved'?`<p class="note" style="margin:0 0 12px">${p.compareTo?'הצעה פנימית – טיוטה. היא לא משפיעה על הסידור ולא מוצגת לצוות.':'טיוטה – לא משפיעה על הסידור ולא מוצגת לצוות.'}</p>`:'')+cmp+summary+lvSwitch+(lvm==='grid'?grid:lvm==='board'?leaveBoardHtml(p,P,st):leaveCalHtml(p,P,st))+vReport(p,P,st)+reqs;
+  return head+settings+(p.status!=='approved'?`<p class="note" style="margin:0 0 12px">${p.compareTo?'הצעה פנימית – טיוטה. היא לא משפיעה על הסידור ולא מוצגת לצוות.':'טיוטה – לא משפיעה על הסידור ולא מוצגת לצוות.'}</p>`:'')+cmp+capacityLeaveHtml(p)+summary+lvSwitch+(lvm==='grid'?grid:lvm==='board'?leaveBoardHtml(p,P,st):leaveCalHtml(p,P,st))+vReport(p,P,st)+reqs;
 }
 // Results-only leave view: approved plans only, no requests, notes, settings, report or drafts.
 function vLeaveResult(o={}){
@@ -2662,12 +2876,12 @@ function personHtml0(k,pid){
   const row=s=>{const o=withWho(s),t=typeOf(s),me=s.slots.find(x=>x.w===pid);const st=s.end<=now?'past':s.start<=now?'now':'';
     return `<div class="prow ${st}" style="--c:${colorVar(t.color)}">${isRecent(+s.updatedAt)&&st!=='past'?`<span class="pupd">עודכן ${agoText(+s.updatedAt)}</span>`:''}<div class="pt mono">${fT(s.start)}<small>${fT(s.end)}</small></div>
       <div class="pb"><b>${esc(t.name)}</b>${s.note?` <small>${esc(s.note)}</small>`:''}${me?.q?` <span class="role">${esc(qualName(me.q))}</span>`:''}
-      ${o.length?`<div class="pw">עם ${o.map(x=>x.w?esc(wName(x.w)):'<span class="open">לא משובץ</span>').join(', ')}</div>`:''}</div></div>`};
+      ${o.length?`<div class="pw">עם ${o.map(x=>x.w?esc(wName(x.w)):'<span class="open">לא משובץ</span>').join(', ')}</div>`:''}${S.resultMode&&s.start>now?`<button class="btn sm cantb" data-act="cant" data-sid="${s.id}" data-pid="${pid}">לא יכול להגיע</button>`:''}</div></div>`};
   const later=shiftsArr().filter(s=>has(s)&&s.start>=d1&&s.start<d1+7*24*H);
   return `<h3 class="who">${nameTag(pid,'lg')}<button class="btn whochg" data-who="-">החלפה</button></h3>
     ${cur?hero(cur,'עכשיו במשמרת'):nxt?hero(nxt,'המשמרת הבאה'):''}
     ${mine.length?`<div class="prows">${mine.map(row).join('')}</div>`:'<p class="muted">אין משימות ביום הזה.</p>'}
-    ${later.length?`<h4 class="later">בימים הקרובים</h4><ul class="laterlist">${later.map(s=>`<li style="--c:${colorVar(typeOf(s).color)}"><span class="mono">${fDayS(s.start)} ${fT(s.start)}–${fT(s.end)}</span> ${esc(typeOf(s).name)}${s.note?` <span class="muted">· ${esc(s.note)}</span>`:''}</li>`).join('')}</ul>`:''}`;
+    ${later.length?`<h4 class="later">בימים הקרובים</h4><ul class="laterlist">${later.map(s=>`<li style="--c:${colorVar(typeOf(s).color)}"><span class="mono">${fDayS(s.start)} ${fT(s.start)}–${fT(s.end)}</span> ${esc(typeOf(s).name)}${s.note?` <span class="muted">· ${esc(s.note)}</span>`:''}${S.resultMode?` <button class="btn sm cantb" data-act="cant" data-sid="${s.id}" data-pid="${pid}">לא יכול</button>`:''}</li>`).join('')}</ul>`:''}`;
 }
 function vDay(k,opts={}){
   const mode=S.dayMode==='person'?'person':'task',d=new ZD(dparse(k));
@@ -3192,6 +3406,8 @@ document.addEventListener('click',async e=>{
   if(d.act==='art-redo'){if(S.isOwner){toast('מצייר תמונות חדשות…');S.artOff=false;S.artErr=null;S.artErrShown=true;await ensureArt(d.day);toast(S.artErr?'חלק מהתמונות לא נוצרו ('+S.artErr+')':'התמונות עודכנו')}return}
   if(d.mode){S.mode=d.mode;ls.set('mode',S.mode);render();return}
   if(d.fwin){S.fairWin=d.fwin;ls.set('fairWin',S.fairWin);render();return}
+  if(d.act==='cant'){cantModal(d.sid,d.pid);return}
+  if(d.act==='week-copy'){const t=weekText();try{await navigator.clipboard.writeText(t);toast('הסיכום הועתק')}catch(e){toast('ההעתקה לא זמינה כאן')}return}
   if(d.act==='me-seen'){const pid=d.pid,to=dataTo();ls.set('seen:'+pid,{to,at:Date.now(),l:myShifts(pid,Date.now(),to).map(fpOf)});render();return}
   if(d.act==='me-ics'){const r=icsFor(d.pid);if(!r.n){toast('אין משמרות קרובות');return}const fn=`המשמרות של ${wName(d.pid)}.ics`,blob=new Blob([r.txt],{type:'text/calendar'});
     const dl=await window.claude?.use?.('downloads');
@@ -3200,6 +3416,9 @@ document.addEventListener('click',async e=>{
   if(d.act==='me-link'){const u=APP_URL+'#me-'+d.pid;try{await navigator.clipboard.writeText(u);toast('הקישור האישי הועתק – שמרו אותו או הוסיפו למסך הבית')}catch(e){toast(u)}return}
   if(d.act==='nt-send'){notifySendModal(d.pid);return}
   if(d.act==='nt-all'){const P=notifyPending();if(P.length)await notifyMark(P.map(x=>x.w.id));toast('כולם סומנו כמעודכנים');return}
+  if(d.act==='sick'){if(S.canWrite)sickModal();return}
+  if(d.act==='rule-new'){ruleModal(null);return}
+  if(d.act==='rule-edit'){ruleModal(d.rule);return}
   if(d.act==='op-undo'){opRestoreModal(d.op);return}
   if(d.act==='bk-now'){toast('שומר גיבוי…');if(await makeBackup('manual'))toast('הגיבוי נשמר');return}
   if(d.act==='bk-dl'){backupDownload(d.bk);return}
@@ -3259,6 +3478,7 @@ document.addEventListener('change',async e=>{
   if(e.target.id==='lp-sel'){S.leaveSel=e.target.value;render()}
   if(e.target.id==='fplan'){S.fairPlanned=e.target.checked;ls.set('fairPlanned',S.fairPlanned);render()}
   if(e.target.id==='bk-file'&&e.target.files?.[0]){const f=e.target.files[0];try{const j=JSON.parse(await f.text());backupRestoreModal(j.kind==='shift-roster-backup'?j.data:j,`הקובץ ${f.name}`+(j.at?` (גיבוי מ-${fDayS(j.at)} ${fT(j.at)})`:''))}catch(err){toast('הקובץ אינו גיבוי תקין')}}
+  if(e.target.id==='retfirst'&&S.isOwner&&S.canWrite)saveCfg({...(S.cfgDoc||{}),returnFirst:e.target.checked});
   if(e.target.id==='autopub'&&S.isOwner&&S.canWrite)saveCfg({...(S.cfgDoc||{}),autoPub:e.target.checked});
 });
 // Save qualification renames and, if a name is typed in the "new qualification" box, add it too.
@@ -3494,6 +3714,65 @@ async function housekeeping(){
   if(S.notifyReady&&!S.notify){const doc={at:Date.now(),base:notifyBaseAll()};try{await db.collection('notify').doc('main').set(doc);S.notify=doc}catch(e){}}}
 
 
+
+/* ---------- people vs places ----------
+   For each coming day: how many people the day's tasks keep busy, counting each task's length plus the rest it needs
+   after it (and, separately, the preferred rest), against the people on base that day (on the team, in the schedule,
+   not on leave, not away most of the day). Standby tasks count their people for their length, with no rest.
+   Tasks not created yet are taken from the recurring tasks. When busy > on base, short-rest gaps can't be avoided. */
+function projectedShifts(from,to){const have=new Set(Object.keys(S.shifts)),out=shiftsArr().filter(s=>S.types[s.typeId]&&s.end>from&&s.start<to);
+  for(const sr of Object.values(S.series||{})){if(!S.types[sr.typeId]||S.types[sr.typeId].archived)continue;
+    for(const [k,a,b] of seriesSlotsDue(sr,to)){if(b<=from||have.has(sr.id+'_'+k)||(sr.skip||[]).includes(k))continue;
+      out.push({id:sr.id+'_'+k,typeId:sr.typeId,start:a,end:b,slots:((sr.dowSlots&&sr.dowSlots[new ZD(a).getDay()])||sr.slots||['']).map(q=>({q,w:''})),_proj:1})}}
+  return out}
+function capacity(fromKey,days,offOf){const out=[],t0=dparse(fromKey),t1=dparse(dadd(fromKey,days)),list=projectedShifts(t0,t1);
+  const aL=offOf||(()=>{const a=approvedLeave();return (w,k)=>!!a[w.id]?.has(k)})();
+  for(let i=0;i<days;i++){const k=dadd(fromKey,i),a=dparse(k),b=dparse(dadd(k,1));let need=0,pref=0,stand=0,n=0;
+    for(const s of list){const ov=Math.min(s.end,b)-Math.max(s.start,a);if(ov<=0)continue;const f=ov/(s.end-s.start),ppl=(s.slots||[]).length,len=s.end-s.start;
+      if(isFree(s)){stand+=ppl*ov/(24*H);continue}n+=ppl*f;
+      const rest=restAfter(s,len),pf=Math.max(rest,(+typeOf(s).restPrefH||0)*H);need+=ppl*f*(len+rest)/(24*H);pref+=ppl*f*(len+pf)/(24*H)}
+    const on=workArr().filter(w=>!offTeam(w,k)&&!aL(w,k)&&!(w.unavail||[]).some(u=>Math.min(u.e,b)-Math.max(u.s,a)>=12*H)).length;
+    out.push({k,on,need:need+stand,pref:pref+stand,places:Math.round(n)})}
+  return out}
+const capLevel=d=>d.on+0.05<d.need?'b':d.on+0.05<d.pref?'w':'ok';
+function capacityHtml(rows,title,sub){const bad=rows.filter(d=>capLevel(d)!=='ok');
+  const bar=d=>{const mx=Math.max(d.pref,d.on,1);return `<div class="capd ${capLevel(d)}" title="${fDayS(dparse(d.k))}: ${d.on} בבסיס · צריך ${d.need.toFixed(1)} למנוחה הנדרשת, ${d.pref.toFixed(1)} למנוחה הרצויה"><i style="height:${Math.round(100*d.on/mx)}%"></i><b style="bottom:${Math.round(100*d.need/mx)}%"></b><u style="bottom:${Math.round(100*d.pref/mx)}%"></u><span>${fD(d.k)}</span></div>`};
+  const lines=bad.slice(0,10).map(d=>`<li>${fDayS(dparse(d.k))}: ${d.on} בבסיס, ${capLevel(d)==='b'?`צריך ${d.need.toFixed(1)} – מנוחה קצרה אי אפשר למנוע (חסרים כ-${Math.ceil(d.need-d.on)})`:`צריך ${d.pref.toFixed(1)} למנוחה הרצויה (חסרים כ-${Math.ceil(d.pref-d.on)}) – יהיו פערים של מנוחה מינימלית`}</li>`).join('');
+  return `<details class="panel cap" ${rows.some(d=>capLevel(d)==='b')?'open':''}><summary><b>${title}</b> <span class="muted">· ${sub}</span> ${bad.length?`<span class="hc ${bad.some(d=>capLevel(d)==='b')?'b':'w'}"><b>${bad.length}</b> ימים עם פחות אנשים מהדרוש</span>`:'<span class="hc ok">מספיק אנשים בכל הימים</span>'}</summary>
+    <p class="hint">עמודה = אנשים בבסיס. קו מלא = כמה צריך כדי שכולם יקבלו את המנוחה הנדרשת; קו מקווקו = כמה צריך למנוחה הרצויה.</p><div class="capbars">${rows.map(bar).join('')}</div>${lines?`<ul class="hl">${lines}</ul>`:''}</details>`}
+// the same check for a leave plan, with its own days off
+function capacityLeaveHtml(p){if(!p||!p.start||!p.days||!p.off)return '';const off=p.off;
+  const rows=capacity(p.start,Math.min(+p.days,62),(w,k)=>(off[w.id]||[]).includes(k)).filter(d=>d.places>0);if(!rows.length)return '';
+  return capacityHtml(rows,'אנשים מול משימות בתוכנית הזו','לפי ימי החופש שבתוכנית והמשימות המתמשכות')}
+
+
+/* ---------- "I can't make this shift" (team) and applying a swap (manager) ----------
+   On his personal view a team member taps the button on a coming shift: the page works out who could take it with
+   full rest (from what the page knows: the schedule, roles, leave) and opens a WhatsApp message to the manager with
+   those names. Each name carries a link; the manager opens it in the app and confirms the swap in one tap. */
+function swapCands(s,idx,pid){if(!s||!s.slots?.[idx])return [];const c=buildCtx((x,i)=>x.id===s.id&&i===idx);
+  return rank(s,s.slots[idx].q,c,idx).filter(r=>!r.blocked&&r.deficit<=0.01&&r.w.id!==pid&&!leaveMorningPenalty(r.w.id,s)).slice(0,5)}
+function cantModal(sid,pid){const s=S.shifts[sid],idx=s?.slots.findIndex(x=>x.w===pid);if(!s||idx<0)return;
+  const cs=swapCands(s,idx,pid),t=typeOf(s),when=`${fDayS(s.start)} ${fT(s.start)}–${fT(s.end)}`;
+  const msg=[`${wName(pid)}: אני לא יכול להגיע ל${t.name} ב${when}.`,...(cs.length?['מי שיכול להחליף עם מנוחה מלאה:',...cs.map(r=>`• ${r.w.name}${APP_URL?' – לאישור: '+APP_URL+'#swap/'+sid+'/'+idx+'/'+r.w.id:''}`)]:['לא מצאתי מי שיכול להחליף עם מנוחה מלאה.'])].join('\n');
+  const dlg=openModal('לא יכול להגיע',`<p style="margin-top:0"><b>${esc(t.name)}</b> · ${when}</p>${cs.length?`<p class="hint">יכולים להחליף אותך עם מנוחה מלאה: ${cs.map(r=>esc(r.w.name)).join(', ')}. כדאי לבדוק איתם לפני שמבקשים.</p>`:'<p class="hint">לא מצאתי מי שיכול להחליף אותך עם מנוחה מלאה. ההודעה תגיע למנהל בלי הצעות.</p>'}
+    <label class="f">ההודעה למנהל<textarea rows="8" readonly style="width:100%;font:inherit;line-height:1.5">${esc(msg)}</textarea></label><span class="muted" id="ct-msg" role="status"></span>`,
+    `<a class="btn primary" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">שליחה בוואטסאפ</a><button class="btn" id="ct-copy">העתקה</button>`);
+  dlg.querySelector('#ct-copy').onclick=async()=>{const m=dlg.querySelector('#ct-msg');try{await navigator.clipboard.writeText(msg);m.textContent='הועתק'}catch(e){dlg.querySelector('textarea').select();m.textContent='סמנו והעתיקו ידנית'}}}
+const swapRoute=()=>{const m=/^#swap\/([A-Za-z0-9_-]+)\/(\d+)\/([A-Za-z0-9_-]+)$/.exec(location.hash||'');return m?{sid:m[1],idx:+m[2],wid:m[3]}:null};
+function swapApplyModal(r){const s=S.shifts[r.sid],w=S.workers[r.wid];
+  const clear=()=>{try{history.replaceState(null,'',location.pathname+location.search)}catch{location.hash=''}};
+  if(!s||!w||!s.slots[r.idx]){toast('הבקשה לא תקפה: המשמרת או האדם כבר לא קיימים');clear();return}
+  const cur=s.slots[r.idx].w,c=buildCtx((x,i)=>x.id===s.id&&i===r.idx),rk=rank(s,s.slots[r.idx].q,c,r.idx).find(x=>x.w.id===r.wid);
+  const probs=[!rk?'אין לו את ההכשרה למשבצת הזו':'',rk?.blocked||'',rk&&rk.deficit>0.01?`חסרות לו ${fH(rk.deficit)} מנוחה`:'',s.start<=Date.now()?'המשמרת כבר התחילה':''].filter(Boolean);
+  const dlg=openModal('אישור החלפה',`<p style="margin-top:0"><b>${esc(w.name)}</b> במקום <b>${esc(cur?wName(cur):'משבצת ריקה')}</b><br>${esc(typeOf(s).name)} · ${fDayS(s.start)} ${fT(s.start)}–${fT(s.end)}</p>
+    ${probs.length?`<p class="hint" style="color:var(--bad,#a3302a)">שימו לב: ${probs.map(esc).join(' · ')}</p>`:'<p class="hint">מתאים: מנוחה מלאה, הכשרה ואין חפיפה.</p>'}`,
+    `<span></span><div class="r"><button class="btn" data-close2>ביטול</button><button class="btn primary" id="sw-go">החלפה ונעילה</button></div>`);
+  dlg.querySelector('[data-close2]').onclick=()=>{closeModal();clear()};
+  dlg.querySelector('#sw-go').onclick=async()=>{closeModal();clear();if(!guardWrite())return;opBegin(`החלפה: ${w.name} במקום ${cur?wName(cur):'ריק'}`);
+    const before=s.slots,ns=s.slots.map((x,i)=>i===r.idx?{...x,w:w.id,lk:true}:{...x});const res=await saveSlots(s.id,slotKey(before),ns);
+    if(res==='ok'){offerUndo({[s.id]:before},{[s.id]:slotKey(ns)});toast(`${w.name} שובץ במקום ${cur?wName(cur):'המשבצת הריקה'} · אפשר לשלוח עדכון מ"עדכון הצוות על שינויים"`)}else if(res!=='fail')toast('המשמרת השתנתה בינתיים – לא בוצע')}}
+
 /* ---------- personal view: "my shifts", what changed since my last visit, my calendar ----------
    #me-<id> opens the team view straight on one person's shifts (the link in change notices). The device remembers
    the shifts it last showed that person (localStorage), so the next visit can say what was added, cancelled or moved.
@@ -3647,11 +3926,11 @@ function buildPublicCopy(at){
   for(const s of shiftsArr()){if(!S.types[s.typeId]||s.end<from||s.start>to)continue;
     shifts[s.id]={typeId:s.typeId,start:s.start,end:s.end,note:s.note||'',slots:(s.slots||[]).map(x=>({q:x.q||'',w:x.w||''})),...(s.seriesId?{seriesId:s.seriesId}:{}),...(s.updatedAt||s.createdAt?{updatedAt:s.updatedAt||s.createdAt}:{})};
     (s.slots||[]).forEach(x=>x.w&&used.add(x.w));const t=S.types[s.typeId];types[s.typeId]={name:t.name,color:t.color??0,weight:t.weight??1,slots:t.slots||[]}}
-  const workers={};for(const id of used){const w=S.workers[id];if(w)workers[id]={name:w.name,active:w.active!==false}}
+  const workers={};for(const id of used){const w=S.workers[id];if(w)workers[id]={name:w.name,active:w.active!==false,...((w.quals||[]).length?{quals:w.quals}:{})}}
   const art={},kf=dkey(from),kt=dkey(to);for(const [id,a] of Object.entries(S.art||{}))if(a.k>=kf&&a.k<=kt&&a.svg)art[id]={k:a.k,key:a.key,svg:a.svg};
   // approved leave plans that have not ended yet: dates only, plus the names (and join dates) of the active team
   const leave={};for(const p of Object.values(S.leaveplans))if(p.status==='approved'&&p.off&&p.start&&dadd(p.start,(+p.days||0)-1)>=dkey(at))leave[p.id]={...pubPlan(p),at:S.leavepub[p.id]?.at||p.solvedAt||null};
-  if(Object.keys(leave).length)for(const w of activeArr())workers[w.id]={name:w.name,active:true,...(w.start?{start:w.start}:{}),...(w.end?{end:w.end}:{}),...(w.noLeave?{noLeave:true}:{})};
+  if(Object.keys(leave).length)for(const w of activeArr())workers[w.id]={name:w.name,active:true,...((w.quals||[]).length?{quals:w.quals}:{}),...(w.start?{start:w.start}:{}),...(w.end?{end:w.end}:{}),...(w.noLeave?{noLeave:true}:{})};
   // for the team status list: who is not in the task schedule, and when someone is unavailable (times only, no reason)
   for(const w of activeArr()){const un=(w.unavail||[]).filter(u=>u.e>from&&u.s<to).map(u=>({s:u.s,e:u.e,...(/^\s*מחלה/.test(u.note||'')?{away:1}:{})}));
     if(un.length||w.noShifts)workers[w.id]={...(workers[w.id]||{name:w.name,active:true}),...(un.length?{unavail:un}:{}),...(w.noShifts?{noShifts:true}:{})}}
@@ -3671,7 +3950,7 @@ setInterval(()=>{if(!cfg().autoPub||!S.isOwner||S.publicCopy||S.altView||documen
   if(Date.now()-lastAct<3*60*1000||publicStatus()!=='changed')return;lastAct=Date.now();publishPublic()},30000);
 function loadPublicCopy(){
   if(!PUBSNAP){S.dbState='none';render();return}
-  const P=PUBSNAP;S.workers={};for(const [id,w] of Object.entries(P.workers||{}))S.workers[id]={...w,id,quals:[],prefs:[],unavail:w.unavail||[]};
+  const P=PUBSNAP;S.workers={};for(const [id,w] of Object.entries(P.workers||{}))S.workers[id]={...w,id,quals:w.quals||[],prefs:[],unavail:w.unavail||[]};
   S.types={};for(const [id,t] of Object.entries(P.types||{}))S.types[id]={...t,id};
   S.shifts={};for(const [id,x] of Object.entries(P.shifts||{}))S.shifts[id]={...x,id};
   S.art={};for(const [id,a] of Object.entries(P.art||{}))S.art[id]={...a,id};
