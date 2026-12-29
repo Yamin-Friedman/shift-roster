@@ -1,7 +1,13 @@
 #!/bin/sh
-# Runs the automatic tests before every push; a failing test stops the push.
-# Turn on once per clone:  git config core.hooksPath .githooks
+# Before every push: the privacy check (no team data leaves this machine), then the automatic tests.
+# A failure stops the push. Turn on once per clone:  git config core.hooksPath .githooks
 cd "$(git rev-parse --show-toplevel)" || exit 1
+z=0000000000000000000000000000000000000000
+while read lref lsha rref rsha; do
+  [ "$lsha" = "$z" ] && continue
+  if [ "$rsha" = "$z" ]; then range="$lsha"; else range="$rsha..$lsha"; fi
+  node tools/privacy-check.js "$lsha" "$range" || exit 1
+done
 if [ ! -d tools/node_modules/jsdom ]; then (cd tools && npm install --silent) || exit 1; fi
 node tests/run.js > /tmp/roster-tests.log 2>&1
 status=$?

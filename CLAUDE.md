@@ -140,7 +140,9 @@ Fill this in for your team. These are examples of the kind of rule that belongs 
 manager under three device time zones, then as a team member and as a public-link visitor, and checks scheduling,
 rest and leave rules, series ends, clock changes, safe saves, history and restore, backups, change notices and the
 personal view. GitHub runs it on every push (`.github/workflows/tests.yml`); `git config core.hooksPath .githooks`
-runs it before each push from your machine too. Add a check to `tests/suite.js` with every fix. Never put real
+runs it before each push from your machine too, after a privacy check (`tools/privacy-check.js`): the push stops if
+`APP_URL` or the public snapshot is filled in, or if any word listed in `.git/private-words` (one per line: team
+names, your artifact link; that file is never committed) appears in a file or commit message. Add a check to `tests/suite.js` with every fix. Never put real
 team data in the tests.
 
 ## Tools (optional, for Claude Code or any machine with Node and Python)
