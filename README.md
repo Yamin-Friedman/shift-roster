@@ -5,6 +5,9 @@ It schedules recurring tasks (guard duty, kitchen, patrols, …) fairly over a w
 leave with an exact solver, warns about short rest and leave-morning clashes, and gives the team a
 read-only public link.
 
+**Free to use, change and build on. Original design by Yamin Friedman** — please keep that credit (see
+[License and credit](#license-and-credit)).
+
 ## What's here
 
 | Path | Contents |
@@ -95,3 +98,16 @@ tools/              # npm install ; pip install -r requirements.txt
 ```
 
 See `CLAUDE.md` for what each script does. No database contents are included in this repository.
+
+## License and credit
+
+This app is free for anyone to use, copy, change and expand upon, including for your own team or in your own
+projects, under the [MIT License](LICENSE).
+
+The one condition: **give recognition to Yamin Friedman for the original design.** Keep the `LICENSE` file (with its
+copyright line) in any copy or version you share, and credit the original wherever you describe or publish your
+version, for example:
+
+> Based on the shift roster app originally designed by Yamin Friedman.
+
+The HiGHS solver files in `app/` come from the HiGHS project under its own MIT license.
