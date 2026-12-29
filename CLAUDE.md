@@ -44,17 +44,19 @@ When the user asks to set up their own copy (or has no artifact link yet), do th
 2. Read the data with the `ArtifactData` tool (`list` on each collection, `out_dir` to save one JSON
    file per document). Keep that folder as the local copy for checks (see Tools).
 3. Note today's date and the team's time zone (default `Asia/Jerusalem`). All times in the database
-   are epoch milliseconds (UTC); always convert to local time when talking to the manager.
+   are epoch milliseconds (UTC); always convert to local time when talking to the manager. The app itself works in
+   Israel time (`Asia/Jerusalem`, the `TZ` constant) whatever the device's clock setting, and recurring tasks keep
+   their hour of day across clock changes.
 
 ## The database
 
 | Collection | One document per | Main fields |
 |---|---|---|
 | `workers` | person | `name`, `quals` (qualification ids), `active`, `start`/`end` (join / leave date `YYYY-MM-DD`), `unavail` [{`s`,`e`,`note`,`credit`}] (absences; a note starting with "מחלה" shows as sick), `prefs`, `noShifts`, `noLeave`, `offsetHours`, `note` |
-| `tasktypes` | kind of task | `name`, `durH`, `slots` (one entry per person: a qualification id or `""`), `weight` (0 = doesn't count for fairness), `restH` (rest needed after it), `restPrefH` (preferred rest), `noNightRepeat`, `nightRunMax`, `exclQ` (qualifications that may not do it), `color` |
+| `tasktypes` | kind of task | `name`, `durH`, `slots` (one entry per person: a qualification id or `""`), `weight` (0 = doesn't count for fairness), `restH` (rest needed after it), `restPrefH` (preferred rest), `noNightRepeat`, `nightRunMax`, `exclQ` (qualifications that may not do it), `color`, `archived` (deleted but kept for the history: hidden from new tasks) |
 | `series` | recurring task | `typeId`, `start`, `end`, `everyH`, `durH`, `slots`, `win` {`from`,`to`} (hours of day), `skip` (indexes not to create), `exclude` (worker ids), `dowSlots` |
 | `shifts` | one task occurrence | `typeId`, `start`, `end`, `slots` [{`q`,`w`,`lk`}] (qualification, worker id, locked), `seriesId`, `seriesIdx`, `note`, `exclude` |
-| `config` | `main` only | `quals` [{`id`,`name`,`short`}], `restRatio` (default rest = ratio × task length, usually 2), `prefTol` |
+| `config` | `main` only | `quals` [{`id`,`name`,`short`}], `restRatio` (default rest = ratio × task length, usually 2), `prefTol`, `autoPub` (publish the public copy automatically after 3 idle minutes) |
 | `leaveplans` | leave plan | `name`, `status` (`approved` applies to the schedule), `start`, `days`, `off` {workerId: [dates]}, `minPresent`, `minQual`, `pins`, `maxGap`, … |
 | `leavereq` | leave request | `w`, `from`/`to` or `dow`, `kind`, `note` |
 | `leavepub`, `alts`, `art` | | mirror of the approved plan for the team, alternative schedules, artwork |
@@ -74,6 +76,10 @@ Access rules: everyone with the link can read the root collections; only the own
   list in the same batch, or the app recreates it the next time it's opened.
 - **Changing a shift's times**: update `start`/`end` on the shift itself; the series won't touch an
   existing shift.
+- **Changing a series' end** directly in the database: also cut the shift that now runs past the new end, or
+  stretch the one the old end had cut short. (The app's own end-date dialog does this by itself.)
+- **Publishing the public copy**: don't hand-patch `pubsnap`; rebuild it with `buildPublicCopy(Date.now())` in the
+  page (as the app's publish button does), or the app will show "unpublished changes" forever.
 - **New block of tasks** (e.g. "from Thursday 07:00 we switch to patrols"): create a `series` per
   recurring task (its `end` clips the last shift), add one-off shifts for odd first/last pieces,
   fill people, check, show, then save all in one batch.

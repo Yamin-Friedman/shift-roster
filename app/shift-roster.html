@@ -605,6 +605,12 @@ a.btn[aria-disabled="true"]{opacity:.4;pointer-events:none}
   .shift{grid-template-columns:68px minmax(0,1fr);gap:10px}
 }
 @media (prefers-reduced-motion:no-preference){.btn,.slot,.cand{transition:background-color .12s,border-color .12s}}
+
+.health summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.health .hc{font-size:12.5px;padding:2px 8px;border-radius:999px;background:var(--band,#f1f3ef)}
+.health .hc.b{color:var(--bad,#a3302a)}.health .hc.w{color:#9a5c08}.health .hc.ok{color:var(--ok,#23574a)}
+.health .hh{margin:12px 0 4px;font-size:13.5px}.health .hh.b{color:var(--bad,#a3302a)}.health .hh.w{color:#9a5c08}
+.health .hl{margin:0;padding-inline-start:18px;font-size:13px;line-height:1.6}
 </style>
 
 <div class="wrap" dir="rtl" lang="he">
@@ -640,6 +646,45 @@ const PAGE_SRC=(()=>{try{const h=document.body.innerHTML,i=h.indexOf('<!'+'--app
 const PUBSNAP=(()=>{try{return JSON.parse(document.getElementById('pubsnap')?.textContent||'null')}catch{return null}})();
 document.documentElement.lang='he';document.documentElement.dir='rtl';
 const H=3600e3;
+/* Israel time everywhere: every date and hour in the app (shift times, days, night hours, leave days) is worked out in
+   Asia/Jerusalem, whatever clock the phone or computer showing the page is set to. ZD is a Date whose local getters,
+   setters and (year, month, day…) constructor work in that zone; with the device already on Israel time it changes
+   nothing. Offsets are cached per quarter hour (clock changes happen on the hour). */
+const TZ='Asia/Jerusalem';
+const TZF=(()=>{try{return new Intl.DateTimeFormat('en-US',{timeZone:TZ,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch{return null}})();
+const tzOffC=new Map();
+function tzOff(ms){const b=Math.floor(ms/9e5);let v=tzOffC.get(b);if(v!==undefined)return v;const t=b*9e5;
+  try{const p={};for(const x of TZF.formatToParts(new Date(t)))p[x.type]=x.value;v=Date.UTC(+p.year,+p.month-1,+p.day,(+p.hour)%24,+p.minute,+p.second)-t}
+  catch{v=-new Date(t).getTimezoneOffset()*6e4}
+  if(tzOffC.size>50000)tzOffC.clear();tzOffC.set(b,v);return v}
+// Israel wall-clock time -> ms (month 0-based, values may overflow like Date's)
+function zms(y,mo,d=1,h=0,mi=0,s=0,ms=0){const u=Date.UTC(y,mo,d,h,mi,s,ms);let t=u-tzOff(u);t=u-tzOff(t);return t}
+// add dt ms of wall-clock time: across a clock change the hour of day stays the same
+const wallAdd=(t,dt)=>{let r=t+dt+tzOff(t)-tzOff(t+dt);r=t+dt+tzOff(t)-tzOff(r);return r};
+class ZD extends Date{
+  constructor(...a){
+    if(a.length>=2)super(zms(a[0],a[1],a.length>2?a[2]:1,a[3]||0,a[4]||0,a[5]||0,a[6]||0));
+    else if(a.length===1&&typeof a[0]==='string'&&/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/.test(a[0])){const m=a[0].match(/\d+/g).map(Number);super(zms(m[0],m[1]-1,m[2],m[3]||0,m[4]||0,m[5]||0))}
+    else if(a.length===1)super(a[0] instanceof Date?a[0].getTime():a[0]);
+    else super()}
+  _w(){return new Date(this.getTime()+tzOff(this.getTime()))}
+  getFullYear(){return this._w().getUTCFullYear()}
+  getMonth(){return this._w().getUTCMonth()}
+  getDate(){return this._w().getUTCDate()}
+  getDay(){return this._w().getUTCDay()}
+  getHours(){return this._w().getUTCHours()}
+  getMinutes(){return this._w().getUTCMinutes()}
+  getSeconds(){return this._w().getUTCSeconds()}
+  getTimezoneOffset(){return -tzOff(this.getTime())/6e4}
+  _set(f){const w=this._w(),c=[w.getUTCFullYear(),w.getUTCMonth(),w.getUTCDate(),w.getUTCHours(),w.getUTCMinutes(),w.getUTCSeconds(),w.getUTCMilliseconds()];f(c);return this.setTime(zms(...c))}
+  setHours(h,mi,s,ms){return this._set(c=>{c[3]=h;if(mi!==undefined)c[4]=mi;if(s!==undefined)c[5]=s;if(ms!==undefined)c[6]=ms})}
+  setMinutes(mi,s,ms){return this._set(c=>{c[4]=mi;if(s!==undefined)c[5]=s;if(ms!==undefined)c[6]=ms})}
+  setDate(d){return this._set(c=>{c[2]=d})}
+  toLocaleDateString(l,o){return super.toLocaleDateString(l,{...(o||{}),timeZone:TZ})}
+  toLocaleTimeString(l,o){return super.toLocaleTimeString(l,{...(o||{}),timeZone:TZ})}
+}
+// a date key's wall-clock hour as ms ('2026-12-30', 10 -> 30.12 10:00 Israel time)
+const dAt=(k,h)=>{const [y,m,d]=String(k).split('-').map(Number);return zms(y,m-1,d,h)};
 const DAYS=['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
 const DAYS_S=['א׳','ב׳','ג׳','ד׳','ה׳','ו׳','ש׳'];
 const DEFAULT_CFG={quals:[{id:'leader',name:'מפקד'},{id:'driver',name:'נהג'},{id:'medic',name:'חובש'}],restRatio:2,prefTol:6};
@@ -647,14 +692,14 @@ const LOCK='<svg viewBox="0 0 12 12" aria-label="נעול" fill="currentColor"><
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
-const fT=ms=>{const d=new Date(ms);return pad(d.getHours())+':'+pad(d.getMinutes())};
-const fDay=ms=>{const d=new Date(ms);return 'יום '+DAYS[d.getDay()]+' '+d.getDate()+'.'+(d.getMonth()+1)};
-const fDayS=ms=>{const d=new Date(ms);return DAYS_S[d.getDay()]+' '+d.getDate()+'.'+(d.getMonth()+1)};
+const fT=ms=>{const d=new ZD(ms);return pad(d.getHours())+':'+pad(d.getMinutes())};
+const fDay=ms=>{const d=new ZD(ms);return 'יום '+DAYS[d.getDay()]+' '+d.getDate()+'.'+(d.getMonth()+1)};
+const fDayS=ms=>{const d=new ZD(ms);return DAYS_S[d.getDay()]+' '+d.getDate()+'.'+(d.getMonth()+1)};
 const fH=h=>(Math.round(h*10)/10).toLocaleString('he-IL')+' ש׳';
-const dayStart=ms=>{const d=new Date(ms);d.setHours(0,0,0,0);return d.getTime()};
-const toInput=ms=>{const d=new Date(ms);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes())};
-const fromInput=v=>v?new Date(v).getTime():NaN;
-const roundHour=t=>{const d=new Date(t);d.setMinutes(0,0,0);return d.getTime()};
+const dayStart=ms=>{const d=new ZD(ms);d.setHours(0,0,0,0);return d.getTime()};
+const toInput=ms=>{const d=new ZD(ms);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes())};
+const fromInput=v=>v?new ZD(v).getTime():NaN;
+const roundHour=t=>{const d=new ZD(t);d.setMinutes(0,0,0);return d.getTime()};
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 
 const S={resultMode:true,isOwner:false,preview:false,alts:{},altView:null,raw:{},art:{},workers:{},types:{},shifts:{},series:{},leaveplans:{},leavereqs:{},cfgDoc:null,ver:0,ready:{workers:false,types:false,shifts:false,series:false,art:false,leaveplans:false,leavereqs:false},
@@ -679,7 +724,7 @@ const tfCache=new Map();
 function hourFactor(h,n){const len=((n.to-n.from+24)%24)||24,x=(h-n.from+24)%24;if(x>=len)return 1;const mid=len/2;return 1+n.peak*(1-Math.abs(x-mid)/mid)}
 function timeFactor(start,end){const n=nightCfg();if(!n||!(n.peak>0)||!(end>start))return 1;
   const key=start+'|'+end+'|'+n.from+'|'+n.to+'|'+n.peak;if(tfCache.has(key))return tfCache.get(key);
-  const step=15*60*1000;let sum=0,c=0;for(let t=start;t<end;t+=step){const d=new Date(Math.min(t+step/2,end-1));sum+=hourFactor(d.getHours()+d.getMinutes()/60,n);c++}
+  const step=15*60*1000;let sum=0,c=0;for(let t=start;t<end;t+=step){const d=new ZD(Math.min(t+step/2,end-1));sum+=hourFactor(d.getHours()+d.getMinutes()/60,n);c++}
   const v=c?sum/c:1;tfCache.set(key,v);return v}
 // weight 0 = a standby task (e.g. כיתת כוננות): it does not count toward hours, and it runs alongside other tasks,
 // so it is not checked for overlap or rest
@@ -716,7 +761,7 @@ function ctxAdd(c,wid,s){
 const restAfter=(sh,len)=>{const v=sh&&typeOf(sh).restH;return v!==undefined&&v!==null&&v!==''&&isFinite(+v)&&+v>=0?+v*H:ratio()*len};
 // "not two nights in a row" (tasktype.noNightRepeat): the same person may not take a night turn of this task
 // (one that starts 18:00–04:00) on two consecutive nights. others = that person's other tasks (shift objects).
-const isNightTurn=s=>{const h=new Date(s.start).getHours();return h>=18||h<4};
+const isNightTurn=s=>{const h=new ZD(s.start).getHours();return h>=18||h<4};
 // nights in a row at one task type: noNightRepeat = never two in a row; nightRunMax = at most N in a row
 const nightMax=t=>t.noNightRepeat?1:(+t.nightRunMax>0?Math.floor(+t.nightRunMax):0);
 function nightRepeat(s,others){const mx=nightMax(typeOf(s));if(!mx||!isNightTurn(s))return null;
@@ -744,7 +789,7 @@ const goneBy=(w,k)=>!!w.end&&k>=w.end;
 const offTeam=(w,k)=>(w.start&&w.start>k)||goneBy(w,k);
 // a day mostly covered by an unavailability marked as sickness (note starting with "מחלה"): not on base, no leave
 function sickOn(w,k){const a=dparse(k),b=a+24*H;return (w.unavail||[]).some(u=>(u.away||/^\s*מחלה/.test(u.note||''))&&Math.min(u.e,b)-Math.max(u.s,a)>=12*H)}
-const unavailAt=(w,s,e)=>(w.noShifts?{note:'לא משתתף בסידור העבודה'}:null)||(w.end&&e>dparse(w.end)?{note:'עזב את הצוות ב-'+fD(w.end)}:null)||(w.start&&s<dparse(w.start)+LEAVE_BACK_H*H?{note:'מצטרף ב-'+fD(w.start)+' מ-'+pad(LEAVE_BACK_H)+':00'}:null)||(w.unavail||[]).find(u=>u.s<e&&u.e>s)||leaveAt(w.id,s,e);
+const unavailAt=(w,s,e)=>(w.noShifts?{note:'לא משתתף בסידור העבודה'}:null)||(w.end&&e>dparse(w.end)?{note:'עזב את הצוות ב-'+fD(w.end)}:null)||(w.start&&s<dAt(w.start,LEAVE_BACK_H)?{note:'מצטרף ב-'+fD(w.start)+' מ-'+pad(LEAVE_BACK_H)+':00'}:null)||(w.unavail||[]).find(u=>u.s<e&&u.e>s)||leaveAt(w.id,s,e);
 /* ---------- leave planning ----------
    Plan doc (leaveplans/{id}): {name,start:'YYYY-MM-DD',days,maxOff,maxOffDiv (2-5: limit = active team / div, rounded down; else maxOff),minQual:{q:n},quotaDays (empty = automatic),
      status:'draft'|'approved',off:{wid:[dateKey…]},pins:{wid:{dateKey:1 leave|0 present}},solvedAt}
@@ -752,16 +797,16 @@ const unavailAt=(w,s,e)=>(w.noShifts?{note:'לא משתתף בסידור העב�
    Only approved plans affect the work schedule: a leave day blocks assignment for that whole calendar day and
    credits the person with the average weighted hours a present person carried that day, so nobody comes back
    from leave "behind" and gets a run of shifts to catch up. */
-const dkey=t=>{const d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
-const dparse=k=>{const [y,m,d]=String(k).split('-').map(Number);return new Date(y,m-1,d).getTime()};
-const dadd=(k,n)=>{const [y,m,d]=String(k).split('-').map(Number);return dkey(new Date(y,m-1,d+n).getTime())};
+const dkey=t=>{const d=new ZD(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const dparse=k=>{const [y,m,d]=String(k).split('-').map(Number);return new ZD(y,m-1,d).getTime()};
+const dadd=(k,n)=>{const [y,m,d]=String(k).split('-').map(Number);return dkey(new ZD(y,m-1,d+n).getTime())};
 const planDates=p=>p&&p.start?Array.from({length:Math.max(0,Math.min(120,+p.days||0))},(_,i)=>dadd(p.start,i)):[];
-const fD=k=>{const d=new Date(dparse(k));return d.getDate()+'.'+(d.getMonth()+1)};
+const fD=k=>{const d=new ZD(dparse(k));return d.getDate()+'.'+(d.getMonth()+1)};
 // how many people are on base on day k under plan p: everyone active who has joined by then and is not on leave
 // (people outside the leave schedule count, they are on base every day)
 // on-base count: only people in the leave plan (someone marked 'not in the leave plan' is not counted)
 const baseCount=(p,k)=>leaveArr().filter(w=>!offTeam(w,k)&&!sickOn(w,k)&&!(p.off?.[w.id]||[]).includes(k)).length;
-const dowK=k=>new Date(dparse(k)).getDay();
+const dowK=k=>new ZD(dparse(k)).getDay();
 // consecutive date keys -> "20.11–23.11"
 function dateRuns(keys){const ks=[...keys].sort();const out=[];for(const k of ks){const l=out[out.length-1];if(l&&dadd(l[1],1)===k)l[1]=k;else out.push([k,k])}return out}
 const runLabel=([a,b])=>a===b?fD(a):fD(a)+'–'+fD(b);
@@ -783,17 +828,17 @@ const LEAVE_FROM_H=10,LEAVE_BACK_H=10;
 // A task that is still running after 06:00 on that morning is a real problem (he can't get on the road early), so it
 // costs much more: about as much as an hour and a half of missing rest in the optimizer.
 function leaveMorningPenalty(wid,s){let p=0;
-  for(const u of leaveRanges(wid)){const m0=u.s-LEAVE_FROM_H*H;if(s.end>m0&&s.start<u.s){
-    if(isFree(s)&&s.end<=m0+6*H)continue;p+=2+(Math.min(s.end,u.s)-Math.max(s.start,m0))/H+(s.end>m0+6*H?50:0)}}
+  for(const u of leaveRanges(wid)){const m0=dparse(dkey(u.s)),m6=dAt(dkey(u.s),6);if(s.end>m0&&s.start<u.s){
+    if(isFree(s)&&s.end<=m6)continue;p+=2+(Math.min(s.end,u.s)-Math.max(s.start,m0))/H+(s.end>m6?50:0)}}
   return p}
 // the leave this task cuts into the morning of (its start time), or 0. Used to flag it in the schedule.
 function leaveMorningOf(wid,s){
-  for(const u of leaveRanges(wid)){const m0=u.s-LEAVE_FROM_H*H;if(s.end>m0&&s.start<u.s&&!(isFree(s)&&s.end<=m0+6*H))return u.s}
+  for(const u of leaveRanges(wid)){const m0=dparse(dkey(u.s));if(s.end>m0&&s.start<u.s&&!(isFree(s)&&s.end<=dAt(dkey(u.s),6)))return u.s}
   return 0}
 function leaveRanges(wid){
   approvedLeave();if(leaveCache.ranges[wid]) return leaveCache.ranges[wid];
   const st=leaveCache.sets[wid];
-  return leaveCache.ranges[wid]=st?dateRuns(st).map(([a,b])=>({s:dparse(a)+LEAVE_FROM_H*H,e:dparse(dadd(b,1))+LEAVE_BACK_H*H})):[];
+  return leaveCache.ranges[wid]=st?dateRuns(st).map(([a,b])=>({s:dAt(a,LEAVE_FROM_H),e:dAt(dadd(b,1),LEAVE_BACK_H)})):[];
 }
 function leaveAt(wid,s,e){
   const st=approvedLeave()[wid];if(!st||!st.size) return null;
@@ -807,8 +852,11 @@ function leaveAt(wid,s,e){
 function creditsByDay(){
   approvedLeave();if(leaveCache.byDay) return leaveCache.byDay;
   const sets=leaveCache.sets,out={},act=activeArr();
-  const dl={};for(const s of Object.values(S.shifts)){if(!isFinite(s.start))continue;const k=dkey(s.start);dl[k]=(dl[k]||0)+hrs(s)*wt(s)*(s.slots||[]).length}
-  const presentOn=k=>act.filter(x=>joinedBy(x,k)&&!sets[x.id]?.has(k)).length;
+  // the day's load counts filled places only, and is shared among the people who could work that day: on the team, in
+  // the work schedule, not on leave and not unavailable for most of the day
+  const dl={};for(const s of Object.values(S.shifts)){if(!isFinite(s.start))continue;const k=dkey(s.start);dl[k]=(dl[k]||0)+hrs(s)*wt(s)*(s.slots||[]).filter(x=>x.w).length}
+  const awayMost=(x,k)=>{const a=dparse(k),b=dparse(dadd(k,1));return (x.unavail||[]).some(u=>Math.min(u.e,b)-Math.max(u.s,a)>=(b-a)/2)};
+  const pc={},presentOn=k=>pc[k]??(pc[k]=act.filter(x=>joinedBy(x,k)&&!goneBy(x,k)&&!x.noShifts&&!sets[x.id]?.has(k)&&!awayMost(x,k)).length);
   const add=(w,k,h)=>{if(!h)return;(out[w]=out[w]||{})[k]=(out[w][k]||0)+h};
   for(const w of act){const st=sets[w.id];
     if(st) for(const k of st){if(!dl[k]||!joinedBy(w,k))continue;add(w.id,k,dl[k]/Math.max(1,presentOn(k)))}
@@ -854,7 +902,9 @@ function leavePrep(p){
   // en[k] = first plan day the person is no longer on the team (n = stays); sick[k] = plan days marked sick
   const en=act.map(w=>{if(!w.end)return n;const i=ds.findIndex(x=>x>=w.end);return i<0?n:i});
   const sick=act.map(w=>ds.map(x=>sickOn(w,x)));
-  const team=ds.map((_,i)=>jn.filter(j=>j<=i).length);
+  const team=ds.map((_,i)=>act.filter((_,k)=>jn[k]<=i&&i<en[k]).length);
+  // on the team that day and not sick: the people who can count toward a minimum on base
+  const avail=(k,i)=>jn[k]<=i&&i<en[k]&&!sick[k][i];
   const div=+p.maxOffDiv>=2?+p.maxOffDiv:0;
   const capN=div?Math.floor(A/div):Math.max(0,Math.floor(+p.maxOff||0));
   // optional (plan.avgShare): the share holds on AVERAGE over the period instead of every day. When it is not a whole
@@ -898,7 +948,7 @@ function leavePrep(p){
   // each, to whoever is furthest below their share (then earlier plans and the lottery), so the rest stay even.
   const adj=p.adj||{};{let freed=0;
     act.forEach((w,k)=>{const a=adj[w.id];if(!a)return;const dd=Math.round(+a.d||0),kd=Math.round(+a.k||0);
-      if(dd){Dt[k]=Math.max(0,Dt[k]+dd);if(dd<0)freed-=dd;else freed-=dd}
+      if(dd){Dt[k]=Math.max(0,Dt[k]+dd);freed-=dd}
       if(kd)Kt[k]=Math.max(0,Kt[k]+kd)});
     const ord=byHist('d','k'),pos={};ord.forEach((k,i)=>pos[k]=i);
     const cand=act.map((_,k)=>k).filter(k=>!(adj[act[k].id]&&+adj[act[k].id].d)&&onDays[k]>0);
@@ -929,7 +979,7 @@ function leavePrep(p){
   for(let k=0;k<A;k++) if(avoid[k]&&avoid[k].r.strict&&!avoid[k].r.inLong) for(let i=0;i<n;i++) if(avoid[k].days[i]&&pins[k][i]!==1) pins[k][i]=0;
   // nobody goes more than maxGap days in a row without leave (within the period, edges included); 0 = no limit
   const maxGap=p.maxGap===0||p.maxGap==='0'?0:Math.max(1,Math.floor(+p.maxGap||10));
-  return {en,sick,noCount,minPresent:mp,needOn,teamC,ds,n,act,A,idx,dow,wk,cap,minQ,hist,C,auto,D0,Dt,Ws,Kt,R,reqOf,pins,maxRun,maxGap,lottery,fewer,rhythm,runMax,longOk,maxBlocks:p.maxBlocks||{},avg,share,jn,team,avoid,homeBefore:!!p.homeBefore,adj,wkEvery:new Set(p.wkEvery||[])};
+  return {avail,en,sick,noCount,minPresent:mp,needOn,teamC,ds,n,act,A,idx,dow,wk,cap,minQ,hist,C,auto,D0,Dt,Ws,Kt,R,reqOf,pins,maxRun,maxGap,lottery,fewer,rhythm,runMax,longOk,maxBlocks:p.maxBlocks||{},avg,share,jn,team,avoid,homeBefore:!!p.homeBefore,adj,wkEvery:new Set(p.wkEvery||[])};
 }
 
 /* Solver. Hard rules: at most maxOff people away on any day, at least minQual[q] holders of each qualification
@@ -951,7 +1001,7 @@ function leaveSolve(p,opt={}){
   if(!n||!A) return {off:{},P};
   const holders={};for(const q in minQ) holders[q]=act.map(w=>(w.quals||[]).includes(q)?1:0);
   const off=act.map(()=>new Uint8Array(n)),cnt=new Int16Array(n);
-  const pres={};for(const q in minQ){pres[q]=new Int16Array(n);for(let i=0;i<n;i++)pres[q][i]=act.filter((_,k)=>holders[q][k]&&P.jn[k]<=i).length}
+  const pres={};for(const q in minQ){pres[q]=new Int16Array(n);for(let i=0;i<n;i++)pres[q][i]=act.filter((_,k)=>holders[q][k]&&P.avail(k,i)).length}
   let totOff=0;const canLeave=(k,i)=>{if(pins[k][i]===0||cnt[i]>=cap[i]||(P.avg&&totOff>=P.C))return false;for(const q in minQ) if(holders[q][k]&&pres[q][i]-1<minQ[q])return false;return true};
   const raw=(k,i,v)=>{off[k][i]=v;if(!P.noCount.has(act[k].id)){cnt[i]+=v?1:-1;totOff+=v?1:-1}for(const q in minQ) if(holders[q][k]) pres[q][i]+=v?-1:1};
   let log=null;
@@ -1135,7 +1185,7 @@ function leaveLP(P,prev,softGap){
   for(let k=0;k<A;k++) for(let i=0;i<n;i++){bin.push(X(k,i));if(pins[k][i]===1)bnd.push(`${X(k,i)} = 1`);else if(pins[k][i]===0)bnd.push(`${X(k,i)} = 0`)}
   if(P.avg) con.push('ctot: '+act.flatMap((_,k)=>Array.from({length:n},(_,i)=>X(k,i))).join(' + ')+` <= ${P.C}`);
   for(let i=0;i<n;i++){con.push(`c${i}: `+act.map((w,k)=>P.noCount.has(w.id)?null:X(k,i)).filter(Boolean).join(' + ')+` ${P.minPresent&&P.minPresent.exact?'=':'<='} ${cap[i]}`);
-    for(const q in minQ){const h=act.map((w,k)=>(w.quals||[]).includes(q)&&P.jn[k]<=i?k:-1).filter(k=>k>=0);if(!h.length)continue;
+    for(const q in minQ){const h=act.map((w,k)=>(w.quals||[]).includes(q)&&P.avail(k,i)?k:-1).filter(k=>k>=0);if(!h.length)continue;
       con.push(`q${q}_${i}: `+h.map(k=>X(k,i)).join(' + ')+` <= ${Math.max(0,h.length-minQ[q])}`)}}
   for(let k=0;k<A;k++){
     con.push(`d${k}: `+Array.from({length:n},(_,i)=>X(k,i)).join(' + ')+` - dp${k} + dm${k} = ${Dt[k]}`);obj.push(`60 dp${k}`,`60 dm${k}`);
@@ -1240,7 +1290,7 @@ function leaveStats(p,P){
     if(r.reqDays>r.Dt) r.flags.push(`ביקש ${r.reqDays} ימים, המכסה ${r.Dt}. אפשר לקצר בקשות או לוותר על חלקן, וכך יותר מהן יאושרו.`);
     if(r.reqs.length>=3&&r.reqs.length>=1.75*avgReq) r.flags.push(`${r.reqs.length} בקשות, הרבה מעל הממוצע (${(Math.round(avgReq*10)/10)}). ייתכן שחלקן יידחו כדי לשמור על שוויון בין האנשים.`)});
   const dayCount=ds.map(x=>offSet.reduce((a,st,k)=>a+(st.has(x)&&!P.noCount?.has(act[k].id)?1:0),0));
-  const qShort=[];for(const q in minQ) ds.forEach((x,i)=>{const pr=act.filter((w,k)=>(w.quals||[]).includes(q)&&P.jn[k]<=i&&!offSet[k].has(x)).length;if(pr<minQ[q])qShort.push({q,x,pr})});
+  const qShort=[];for(const q in minQ) ds.forEach((x,i)=>{const pr=act.filter((w,k)=>(w.quals||[]).includes(q)&&P.avail(k,i)&&!offSet[k].has(x)).length;if(pr<minQ[q])qShort.push({q,x,pr})});
   return {rows,dayCount,qShort,solved:!!p.off,long:rows.filter(r=>r.long.length),gaps:rows.filter(r=>r.gaps.length),single:rows.filter(r=>r.single.length),rhOver:rows.filter(r=>r.rh&&r.rh.over.length)};
 }
 
@@ -1256,7 +1306,7 @@ const PW={1:2,2:5};
 const tol=()=>{const t=+cfg().prefTol;return isFinite(t)&&t>=0?t:6};
 function timeFrac(p,s,e){
   let hit=0,tot=0;const step=H/4,from=+p.from||0,to=+p.to||0,days=p.days||[];
-  for(let t=s;t<e;t+=step){const d=new Date(t+step/2),hr=d.getHours()+d.getMinutes()/60;let day=d.getDay();
+  for(let t=s;t<e;t+=step){const d=new ZD(t+step/2),hr=d.getHours()+d.getMinutes()/60;let day=d.getDay();
     let inH;if(from===to)inH=true;else if(from<to)inH=hr>=from&&hr<to;else{inH=hr>=from||hr<to;if(hr<to)day=(day+6)%7}
     tot++;if(inH&&(!days.length||days.includes(day)))hit++}
   return tot?hit/tot:0;
@@ -1330,6 +1380,12 @@ function rank(s,q,c,skipIdx){
   out.sort((a,b)=>(!!a.blocked-!!b.blocked)||((a.deficit>0)-(b.deficit>0))||(a.deficit-b.deficit)||(a.score-b.score));
   return out;
 }
+// how many hours under the preferred rest (task type restPrefH) the rest before this task is, where the required rest
+// itself is met; 0 when fine. Shown on the later task only, as a soft note (the slot itself is not coloured).
+function prefRestShort(list,s){if(isFree(s))return 0;let short=0;
+  for(const v of list||[]){if(v.id===s.id)continue;const o=S.shifts[v.id];if(!o)continue;
+    if(v.e<=s.start){const pf=+typeOf(o).restPrefH,gap=s.start-v.e;if(pf>0&&gap>=restAfter(o,v.e-v.s)&&gap<pf*H)short=Math.max(short,pf-gap/H)}}
+  return short}
 function issues(s,i,c){
   const sl=s.slots[i];if(!sl.w) return [];
   const w=S.workers[sl.w],out=[];
@@ -1339,6 +1395,7 @@ function issues(s,i,c){
   if(rc.overlap) out.push({b:1,t:w.name+': משובץ במשימה חופפת'});
   if(nightRepeat(s,(c.iv[w.id]||[]).map(v=>S.shifts[v.id]).filter(Boolean))) out.push({b:1,t:w.name+': '+nightMsg(s)});
   if(rc.deficit>0.01) out.push({t:w.name+': חסרות '+fH(rc.deficit)+' מנוחה'});
+  else if(!rc.overlap){const ps=prefRestShort(c.iv[w.id],s);if(ps>0.01)out.push({pr:1,t:w.name+': '+fH(ps)+' פחות מהמנוחה הרצויה'})}
   const un=unavailAt(w,s.start,s.end);if(un) out.push({b:1,t:w.name+': מסומן כלא זמין'+(un.note?' ('+un.note+')':'')});
   else{const lm=leaveMorningOf(w.id,s);if(lm) out.push({lm:1,t:w.name+': יוצא לחופשה הבוקר ב-'+fT(lm)+' – המשימה עד '+fT(s.end)})}
   prefMisses(w,s).forEach(t=>out.push({i:1,t}));
@@ -1493,6 +1550,8 @@ async function pinAndAdjust(sid,idx,wid){
 async function autoFill(ids,rebuild,override,msg){
   if(!guardWrite()) return;
   const set=new Set(ids);
+  // what each shift held when this run started: a save only goes through if nobody changed it in between
+  const base={};for(const id of new Set([...ids,...Object.keys(override||{})]))if(S.shifts[id])base[id]=slotKey(S.shifts[id].slots);
   const work=ids.map(id=>override?.[id]||S.shifts[id]).filter(Boolean).map(s=>({...s,slots:(s.slots||[]).map(x=>({...x}))})).sort((a,b)=>a.start-b.start);
   if(rebuild) work.forEach(s=>s.slots.forEach(x=>{if(!x.lk)x.w=''}));
   const c=buildCtx((s)=>set.has(s.id));
@@ -1522,16 +1581,18 @@ async function autoFill(ids,rebuild,override,msg){
   toast('מחשב סידור…');await new Promise(res=>setTimeout(res,30)); // let the message paint before the heavy loop
   optimize(others,work);
   let lmc=0;{const k=ctxOf();for(const s of work) s.slots.forEach(x=>{if(x.w&&!x.lk&&restCheck(k.iv[x.w],s.start,s.end,s.id).deficit>0.01)forced++;if(x.w&&leaveMorningOf(x.w,s))lmc++})}
-  let ok=true;const before={};
-  for(const s of work){const orig=S.shifts[s.id];if(orig&&JSON.stringify(orig.slots)!==JSON.stringify(s.slots)){before[s.id]=JSON.parse(JSON.stringify(orig.slots));ok=(await save('shifts',s.id,{...orig,slots:s.slots}))&&ok}}
-  // an override (a manual pick) may change shifts that were not in the work list's originals
-  if(override)for(const [id,o] of Object.entries(override)){if(!(id in before)&&S.shifts[id]&&JSON.stringify(S.shifts[id].slots)!==JSON.stringify(o.slots))before[id]=JSON.parse(JSON.stringify(S.shifts[id].slots))}
-  if(Object.keys(before).length)offerUndo(before,work.reduce((m,s)=>(m[s.id]=JSON.stringify(s.slots),m),{}));
-  if(!ok) return;
+  let ok=true,conf=0,saved=0;const before={},after={};
+  for(const s of work){if(!(s.id in base)||base[s.id]===slotKey(s.slots))continue;
+    const r=await saveSlots(s.id,base[s.id],s.slots);
+    if(r==='ok'){before[s.id]=JSON.parse(base[s.id]).map(([q,w,lk])=>({q,w,lk}));after[s.id]=slotKey(s.slots);saved++}
+    else if(r==='conflict'||r==='gone')conf++;else{ok=false;break}}
+  if(Object.keys(before).length)offerUndo(before,after);
+  if(!ok){toast(`השמירה נעצרה באמצע: ${saved} משמרות נשמרו (אפשר לבטל בפס למטה), השאר לא. נסו שוב.`);return}
   const parts=msg?[msg]:[filled?'שובצו '+filled+' משבצות':'לא שובצו משבצות חדשות'];
   if(forced) parts.push(forced+(msg?' שיבוצים':' מהן')+' בלי מנוחה מלאה – אין כרגע פתרון טוב יותר');
   if(empty) parts.push(empty+' נשארו ריקות – אין מי שמתאים');
   if(lmc) parts.push(lmc+' שיבוצים בבוקר של יציאה לחופשה – מסומנים בסידור');
+  if(conf) parts.push(conf+' משמרות שונו בינתיים על ידי מישהו אחר ולכן לא שונו כאן');
   toast(parts.join(' · '));
 }
 
@@ -1564,6 +1625,18 @@ function writeErr(e){
   else toast('השמירה נכשלה ('+(e?.code||'שגיאה')+'). נסו שוב.');
 }
 const newId=col=>db.collection(col).doc().id;
+// the people in a shift, in a form that compares the same whatever order the fields come back in
+const slotKey=sl=>JSON.stringify((sl||[]).map(x=>[x.q||'',x.w||'',!!x.lk]));
+// Save a scheduling result for one shift only if its people are still what the run started from (read fresh from the
+// database just before writing), and write only the people (times, note etc. untouched). The database has no
+// transactions, so this keeps the window for a clash to the moment between the read and the write.
+// Returns 'ok', 'conflict' (changed meanwhile, not saved), 'gone' or 'fail'.
+async function saveSlots(id,expectKey,slots){
+  if(!guardWrite())return 'fail';
+  try{const ref=db.collection('shifts').doc(id),cur=await ref.get();if(!cur.exists)return 'gone';
+    if(slotKey(cur.data().slots)!==expectKey)return 'conflict';
+    await ref.update({slots,updatedAt:Date.now()});return 'ok'}
+  catch(e){writeErr(e);return 'fail'}}
 
 /* ---------- render ---------- */
 let raf=0;function render(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;draw()})}
@@ -1590,7 +1663,7 @@ function draw(){
   if(shr&&S.dbState!=='none'){m.innerHTML=S.dbState==='loading'?'<div class="empty"><h3>טוען…</h3></div>':vShareDay(shr);boardScroll(bkeep);return}
   if(S.dbState==='none'){m.innerHTML=`<div class="empty"><h3>אין גישה למאגר הנתונים</h3><p>כדי לראות את סידור העבודה צריך להיות מחוברים לחשבון claude.ai. התחברו ופתחו שוב את הקישור.</p></div>`;return}
   setTimeout(()=>{boardScroll(bkeep);lvScroll(lkeep)},0);
-  m.innerHTML=(S.resultMode&&S.dbState!=='loading'?viewSwitch():'')+({schedule:vSchedule,timeline:vTimeline,fair:vFair,team:vTeam,leave:vLeave,settings:vSettings}[S.view]||vSchedule)();
+  m.innerHTML=(S.resultMode&&S.dbState!=='loading'?viewSwitch():pubNoteHtml())+({schedule:vSchedule,timeline:vTimeline,fair:vFair,team:vTeam,leave:vLeave,settings:vSettings}[S.view]||vSchedule)();
   if(!S.canWrite) m.querySelectorAll('[data-w]').forEach(b=>b.disabled=true);
 }
 // Calendar days on which at least one valid task STARTS (a task of an existing type with at least one person
@@ -1640,24 +1713,37 @@ function vSchedule(){
   if(noTypes||noW) return `<div class="empty"><h3>מתחילים כאן</h3><p>${noW?'הוסיפו את אנשי הצוות עם ההכשרות שלהם (מפקד, נהג, חובש).':''} ${noTypes?'הגדירו סוגי משימות – למשל שמירה, סיור, תורנות – עם משך ברירת מחדל ומספר אנשים לכל משימה.':''} אחר כך מוסיפים משימות, והמערכת משבצת אנשים בהוגנות לפי שעות, סוג משימה ומנוחה.</p>
     <div class="row" style="justify-content:center">${noW?'<button class="btn primary" data-view-go="team">הוספת צוות</button>':''}${noTypes?'<button class="btn'+(noW?'':' primary')+'" data-view-go="settings">הגדרת סוגי משימות</button>':''}</div></div>`;
   const list=inRange(),c=buildCtx();
-  const pubSt=S.isOwner&&!S.preview?publicStatus():'ok';
-  const pubNote=pubSt==='changed'||pubSt==='never'?`<div class="pubnote"><span>${pubSt==='never'?'הסידור עוד לא פורסם לקישור הציבורי.':'יש שינויים בסידור שעוד לא פורסמו לקישור הציבורי – מי שפותח אותו בלי חשבון רואה גרסה ישנה.'}</span><button class="btn primary" data-act="publish">פרסום עכשיו</button></div>`:'';
-  let open=0,warn=0,bad=0,hours=0,miss=0,lmc=0;
-  for(const s of list){(s.slots||[]).forEach((sl,i)=>{if(!sl.w)open++;else{hours+=hrs(s);const is=issues(s,i,c);miss+=is.filter(x=>x.i).length;if(is.some(x=>x.lm))lmc++;if(is.some(x=>x.b))bad++;else if(is.some(x=>!x.i&&!x.lm))warn++}})}
-  const sum=`<div class="summary"><span><b>${list.length}</b> משימות בטווח</span><span><b>${fH(hours)}</b> שעות אדם</span>${open?`<span class="w"><b>${open}</b> משבצות לא משובצות</span>`:''}${lmc?`<span class="b"><b>${lmc}</b> שיבוצים בבוקר של יציאה לחופשה</span>`:''}${warn?`<span class="w"><b>${warn}</b> שיבוצים עם מנוחה חסרה</span>`:''}${bad?`<span class="b"><b>${bad}</b> שיבוצים שגויים</span>`:''}${miss?`<span><b>${miss}</b> בקשות שלא נענו</span>`:''}</div>`;
+  const pubNote='';
+  let open=0,warn=0,bad=0,hours=0,miss=0,lmc=0,prs=0;
+  for(const s of list){(s.slots||[]).forEach((sl,i)=>{if(!sl.w)open++;else{hours+=hrs(s);const is=issues(s,i,c);miss+=is.filter(x=>x.i).length;if(is.some(x=>x.lm))lmc++;if(is.some(x=>x.pr))prs++;if(is.some(x=>x.b))bad++;else if(is.some(x=>!x.i&&!x.lm&&!x.pr))warn++}})}
+  const sum=`<div class="summary"><span><b>${list.length}</b> משימות בטווח</span><span><b>${fH(hours)}</b> שעות אדם</span>${open?`<span class="w"><b>${open}</b> משבצות לא משובצות</span>`:''}${lmc?`<span class="b"><b>${lmc}</b> שיבוצים בבוקר של יציאה לחופשה</span>`:''}${warn?`<span class="w"><b>${warn}</b> שיבוצים עם מנוחה חסרה</span>`:''}${prs?`<span class="w"><b>${prs}</b> שיבוצים עם פחות מהמנוחה הרצויה</span>`:''}${bad?`<span class="b"><b>${bad}</b> שיבוצים שגויים</span>`:''}${miss?`<span><b>${miss}</b> בקשות שלא נענו</span>`:''}</div>`;
   if(!list.length&&S.resultMode) return rangeBar(actions)+`<div class="empty"><h3>אין משימות בטווח הזה</h3></div>`;
   if(!list.length) return rangeBar(actions)+`<div class="empty"><h3>אין משימות בטווח הזה</h3><p>הוסיפו משימה חדשה, או כמה משמרות רצופות בבת אחת (למשל שמירה של 4 שעות לאורך יממה).</p><button class="btn primary" data-w data-act="newshift">משימה חדשה</button></div>`;
-  const sumShown=S.resultMode?'':sum;
+  const sumShown=S.resultMode?'':sum+healthHtml(c);
   if(S.mode==='people') return rangeBar(actions)+pubNote+sumShown+peopleView(list,c);
   const now=Date.now();const days={};
   for(const s of list){const k=dayStart(Math.max(s.start,S.start));(days[k]=days[k]||[]).push(s)}
   return rangeBar(actions)+pubNote+sumShown+Object.keys(days).sort((a,b)=>a-b).map(k=>`<section class="day"><h2>${fDay(+k)}<small>${days[k].length} משימות</small></h2>${days[k].map(s=>shiftRow(s,c,now)).join('')}</section>`).join('');
 }
+/* Health check of the coming two weeks: everything the schedule flags, grouped, so nothing hides in a long list.
+   Open by default when something breaks a hard rule or a task runs past 06:00 on someone's leave morning. */
+function healthHtml(c){const now=Date.now(),to=now+14*24*H;
+  const list=shiftsArr().filter(s=>s.end>now&&s.start<to&&S.types[s.typeId]);
+  const g={hard:[],lm:[],lm6:[],rest:[],pref:[],open:[]};
+  const lab=s=>`${fDayS(s.start)} ${fT(s.start)} ${typeOf(s).name}`;
+  for(const s of list)(s.slots||[]).forEach((sl,i)=>{if(!sl.w){g.open.push(lab(s)+(sl.q?' ('+qualName(sl.q)+')':''));return}
+    for(const x of issues(s,i,c)){if(x.b)g.hard.push(lab(s)+' · '+x.t);else if(x.lm){const late=s.end>dAt(dkey(leaveMorningOf(sl.w,s)),6);(late?g.lm6:g.lm).push(lab(s)+' · '+wName(sl.w))}
+      else if(x.pr)g.pref.push(lab(s)+' · '+x.t);else if(!x.i)g.rest.push(lab(s)+' · '+x.t)}});
+  const parts=[['hard','b','שיבוצים שגויים (הכשרה, חפיפה, לא זמין, לילות ברצף)'],['lm6','b','בבוקר של יציאה לחופשה, אחרי 06:00'],['open','w','משבצות ריקות'],['rest','w','מנוחה חסרה'],['lm','i','בבוקר של יציאה לחופשה, עד 06:00'],['pref','i','פחות מהמנוחה הרצויה']];
+  const total=parts.reduce((a,[k])=>a+g[k].length,0);
+  const badge=parts.filter(([k])=>g[k].length).map(([k,c2,t])=>`<span class="hc ${c2}"><b>${g[k].length}</b> ${t}</span>`).join('');
+  return `<details class="panel health" ${g.hard.length||g.lm6.length?'open':''}><summary><b>בדיקת תקינות</b> <span class="muted">· שבועיים קדימה</span> ${total?badge:'<span class="hc ok">הכול תקין</span>'}</summary>
+    ${parts.filter(([k])=>g[k].length).map(([k,c2,t])=>`<h4 class="hh ${c2}">${t} (${g[k].length})</h4><ul class="hl">${g[k].map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`).join('')}</details>`}
 function shiftRow(s,c,now){
   const t=typeOf(s),is=[];
   const slots=(s.slots||[]).map((sl,i)=>{
     const x=issues(s,i,c);is.push(...x);
-    const cls=!sl.w?'open':x.some(y=>y.b)?'bad':x.some(y=>!y.i)?'warn':'';
+    const cls=!sl.w?'open':x.some(y=>y.b)?'bad':x.some(y=>!y.i&&!y.pr)?'warn':'';
     const inner=`${sl.q?`<span class="q">${esc(qualName(sl.q))}</span>`:''}${sl.w?esc(wName(sl.w)):'לא משובץ'}`;
     if(S.resultMode) return `<span class="slot ${sl.w?'':'open'}">${inner}</span>`;
     return `<button class="slot ${cls}" data-w data-slot="${s.id}:${i}" title="${sl.w?'לחצו כדי להחליף, לנעול או להסיר':'לחצו כדי לבחור מי ישובץ'}">${inner}${sl.lk&&sl.w?LOCK:''}</button>`}).join('');
@@ -1686,7 +1772,7 @@ function vTimeline(){
   const c=buildCtx(),r=ratio();
   const step=S.span<=24?3:S.span<=72?6:24;
   let ticks='',labs='';
-  for(let t=Math.ceil(a/H)*H;t<=b;t+=H){const d=new Date(t);if(d.getHours()%step)continue;const isDay=d.getHours()===0;
+  for(let t=Math.ceil(a/H)*H;t<=b;t+=H){const d=new ZD(t);if(d.getHours()%step)continue;const isDay=d.getHours()===0;
     ticks+=`<span class="tl-tick${isDay?' day':''}" style="inset-inline-start:${pct(t)}"></span>`;
     labs+=`<span class="tl-lab" style="inset-inline-start:${pct(t)}">${isDay?fDayS(t):fT(t)}</span>`}
   const now=Date.now(),nowL=now>a&&now<b?`<span class="tl-now" style="inset-inline-start:${pct(now)}"></span>`:'';
@@ -1750,7 +1836,7 @@ function vTeam(){
 }
 
 function vSettings(){
-  const C=cfg(),types=Object.values(S.types).sort(byName);
+  const C=cfg(),types=Object.values(S.types).filter(t=>!t.archived).sort(byName);
   const sample=workArr().slice(0,3).map(w=>w.id);
   const nsPanel=`<section class="panel"><h3>סגנון השמות בתצוגת הצוות</h3><p class="h">בתצוגת "לפי אדם" כל אחד מופיע עם השם שלו בכתב מעוצב, בצבע קבוע משלו. בחרו את הסגנון לכל הצוות.</p>
     <div class="nsopts">${Object.entries(NAME_STYLES).map(([k,ns])=>`<button class="nsopt ${(C.nameStyle||'poster')===k?'on':''}" data-w data-namestyle="${k}" aria-pressed="${(C.nameStyle||'poster')===k}"><b>${ns.label}</b><span>${sample.map(id=>nameTag(id,'sm',ns)).join('')}</span></button>`).join('')}</div></section>`;
@@ -1768,6 +1854,7 @@ function vSettings(){
       <label class="f">מתחיל<select id="n-from" data-w>${hrsOpt(n.from)}</select></label><label class="f">נגמר<select id="n-to" data-w>${hrsOpt(n.to)}</select></label>
       <label class="f">תוספת בשיא (%)<input type="number" id="n-peak" min="0" max="200" step="5" value="${Math.round(n.peak*100)}" data-w></label></div>
       <p class="hint" style="margin-top:6px">${on?(()=>{const len=((n.to-n.from+24)%24)||24;return [0,0.25,0.5,0.75,1].map(f=>{const h=(n.from+len*f)%24;return `${pad(Math.floor(h))}:${pad(Math.round((h%1)*60))} ×${hourFactor(h,n).toFixed(2)}`}).join(' · ')})():'כבוי: כל השעות נספרות אותו דבר.'} השמירה בכפתור "שמירה" למעלה.</p>`})()}
+   <h3 style="margin-top:22px">קישור ציבורי</h3><div class="chk"><label><input type="checkbox" id="autopub" ${cfg().autoPub?'checked':''} data-w> לפרסם אוטומטית: כשיש שינויים שלא פורסמו ואין פעולה בדף 3 דקות (הדף נטען מחדש אחרי פרסום)</label></div>
    <h3 style="margin-top:22px">הכשרות</h3><p class="h">תפקידים שרק חלק מהצוות יכול למלא. שינוי שם לא משפיע על שיבוצים קיימים.</p>
    <div class="rows" id="quals">${C.quals.map(q=>`<div class="row"><input type="text" value="${esc(q.name)}" data-qual="${q.id}" aria-label="שם הכשרה" data-w><button class="btn danger" data-w data-delqual="${q.id}">הסרה</button></div>`).join('')}</div>
    <div class="row" style="margin-top:8px"><input type="text" id="newqual" placeholder="הכשרה חדשה, למשל קצין" aria-label="הכשרה חדשה" data-w><button class="btn" data-w data-act="addqual">הוספה</button><button class="btn primary" data-w data-act="savequals">שמירת הכשרות</button></div></section>
@@ -1776,7 +1863,7 @@ function vSettings(){
   ${demoCount()?`<section class="panel"><h3>נתוני הדגמה</h3><p class="h">במאגר יש ${demoCount()} רשומות הדגמה (אנשי צוות, סוגי משימות ומשימות). מחיקתן משאירה רק את מה שהזנתם בעצמכם.</p><button class="btn danger" data-w data-act="cleardemo">מחיקת נתוני ההדגמה</button></section>`:''}</div>`;
 }
 const demoCount=()=>[S.workers,S.types,S.shifts,S.leaveplans,S.leavereqs].reduce((a,o)=>a+Object.values(o).filter(x=>x.demo).length,0);
-const slotsLabel=sl=>{const m={};(sl||[]).forEach(q=>m[q]=(m[q]||0)+1);const parts=Object.entries(m).map(([q,n])=>n+' '+qualName(q));return (sl||[]).length?(sl.length+' אנשים ('+parts.join(', ')+')'):'ללא אנשים'};
+const slotsLabel=sl=>{const m={};(sl||[]).forEach(q=>m[q]=(m[q]||0)+1);const parts=Object.entries(m).map(([q,n])=>n+' '+esc(qualName(q)));return (sl||[]).length?(sl.length+' אנשים ('+parts.join(', ')+')'):'ללא אנשים'};
 
 /* ---------- leave screen ---------- */
 const plansArr=()=>Object.values(S.leaveplans).sort((a,b)=>(a.start||'').localeCompare(b.start||'')||(a.createdAt||0)-(b.createdAt||0));
@@ -1809,9 +1896,9 @@ function leaveBoardHtml(p,P,st,o={}){const pub=!!o.pub;
     ${card('חוזרים מחר',ref+1<n?dayLbl(ref+1):'',back,'אף אחד',r=>chip(r))}
     ${nw!=null?card('סוף השבוע הקרוב',`${fD(ds[nw])}–${fD(ds[nw+1])}`,wkOff,'אף אחד',r=>chip(r)):''}</div>`:'';
   // header: months, then days
-  let months='',m0=0;for(let i=1;i<=n;i++){if(i===n||ds[i].slice(0,7)!==ds[m0].slice(0,7)){const d=new Date(dparse(ds[m0]));
+  let months='',m0=0;for(let i=1;i<=n;i++){if(i===n||ds[i].slice(0,7)!==ds[m0].slice(0,7)){const d=new ZD(dparse(ds[m0]));
       months+=`<div class="lvm" style="grid-column:${m0+2}/span ${i-m0}">${d.toLocaleDateString('he-IL',{month:'long'})}</div>`;m0=i}}
-  const days=ds.map((x,i)=>{const d=new Date(dparse(x));return `<div class="lvd${wkSet.has(i)?' we':''}${i===ti?' today':''}${d.getDay()===0?' sun':''}" title="${fDay(dparse(x))}"><span>${DAYS_S[d.getDay()].replace('׳','')}</span><b>${d.getDate()}</b></div>`}).join('');
+  const days=ds.map((x,i)=>{const d=new ZD(dparse(x));return `<div class="lvd${wkSet.has(i)?' we':''}${i===ti?' today':''}${d.getDay()===0?' sun':''}" title="${fDay(dparse(x))}"><span>${DAYS_S[d.getDay()].replace('׳','')}</span><b>${d.getDate()}</b></div>`}).join('');
   // load strip
   const load=st.dayCount.map((c,i)=>{const f=cap[i]?c/cap[i]:0;return `<div class="lvl${c>cap[i]?' over':c>=cap[i]?' full':''}${wkSet.has(i)?' we':''}" title="${fDay(dparse(ds[i]))}: ${c} מתוך ${cap[i]} בחופשה"><i style="height:${Math.min(100,Math.round(f*100))}%"></i><span>${c}</span></div>`}).join('');
   // rows
@@ -1883,7 +1970,7 @@ function leaveCalHtml(p,P,st,o={}){const pub=!!o.pub;
     for(const g of segs){let l=lanes.findIndex(end=>end<g.c);if(l<0){l=lanes.length;lanes.push(-1)}lanes[l]=g.e;g.l=l}
     const ghost=[];if(who){let c=0;while(c<7){if(!noDays.has(wd[c])){c++;continue}let e=c;while(e+1<7&&noDays.has(wd[e+1]))e++;ghost.push({c,e});c=e+1}}
     const L=lanes.length+(ghost.length?1:0),rowsN=Math.max(L,1);
-    const tiles=wd.map((x,c)=>{const inP=x in pos,d=new Date(dparse(x)),cnt=inP?st.dayCount[pos[x]]:0,cp=inP?cap[pos[x]]:0;
+    const tiles=wd.map((x,c)=>{const inP=x in pos,d=new ZD(dparse(x)),cnt=inP?st.dayCount[pos[x]]:0,cp=inP?cap[pos[x]]:0;
       return `<div class="lcd${inP?'':' out'}${c>=5?' we':''}${x===today?' today':''}" style="grid-column:${c+1};grid-row:1/span ${rowsN+2}"></div>
         <div class="lch${inP?'':' out'}${x===today?' today':''}" style="grid-column:${c+1};grid-row:1"><b>${d.getDate()===1||x===s0||x===ds[0]?`${d.getDate()} <small>${d.toLocaleDateString('he-IL',{month:'short'})}</small>`:d.getDate()}</b>${inP&&p.off?`<span class="lcnums"><span class="lcbase" title="${baseCount(p,x)} בבסיס">${baseCount(p,x)}<span class="lcbw"> בבסיס</span></span>${pub?'':`<span class="lcocc${cnt>=cp?' full':''}" title="${cnt} מתוך ${cp} בחופשה">${cnt}/${cp}</span>`}</span>`:''}</div>`}).join('');
     const bars=segs.map(g=>{const dim=who&&who.k!==g.r.k,lab=g.kd==='sick'?(pub?'לא בבסיס':'מחלה'):g.kd==='gone'?'עזב את הצוות':'';
@@ -1918,7 +2005,7 @@ function vLeave(){
     <button class="btn" data-w data-act="lp-new">תוכנית חדשה</button>
     <button class="btn" data-w data-act="lp-approve" ${p.off?'':'disabled'}>${p.status==='approved'?'החזרה לטיוטה':'אישור התוכנית'}</button>
     <button class="btn primary" data-w data-act="lp-solve">${p.off?'בנייה מחדש':'בניית תוכנית'}</button></div>`;
-  const settings=`<details class="panel" ${p.off?'':'open'} style="margin-bottom:16px"><summary><b>הגדרות התקופה</b> <span class="muted">· ${fD(ds[0])}–${fD(ds[n-1])} · ${P.minPresent?`${P.minPresent.exact?'בדיוק':'לפחות'} ${P.minPresent.n} בבסיס${(P.minPresent.ranges||[]).map(r=>`, ${r.n} ב-${fD(r.from)}–${fD(r.to)}`).join('')}${P.noCount.size?` (בלי ${[...P.noCount].map(id=>esc(S.workers[id]?.name||'')).join(', ')})`:''}`:P.avg?`${P.cap[0]-1}–${P.cap[0]} בחופשה ביום, בממוצע 1/${p.maxOffDiv} מ-${A} פעילים`:`עד ${P.cap[0]??0} בחופשה ביום${+p.maxOffDiv>=2?' (1/'+p.maxOffDiv+' מ-'+A+' פעילים)':''}`}${Object.keys(P.minQ).length?' · מינימום נוכחים: '+Object.entries(P.minQ).map(([q,v])=>v+' '+qualName(q)).join(', '):''}</span></summary>
+  const settings=`<details class="panel" ${p.off?'':'open'} style="margin-bottom:16px"><summary><b>הגדרות התקופה</b> <span class="muted">· ${fD(ds[0])}–${fD(ds[n-1])} · ${P.minPresent?`${P.minPresent.exact?'בדיוק':'לפחות'} ${P.minPresent.n} בבסיס${(P.minPresent.ranges||[]).map(r=>`, ${r.n} ב-${fD(r.from)}–${fD(r.to)}`).join('')}${P.noCount.size?` (בלי ${[...P.noCount].map(id=>esc(S.workers[id]?.name||'')).join(', ')})`:''}`:P.avg?`${P.cap[0]-1}–${P.cap[0]} בחופשה ביום, בממוצע 1/${p.maxOffDiv} מ-${A} פעילים`:`עד ${P.cap[0]??0} בחופשה ביום${+p.maxOffDiv>=2?' (1/'+p.maxOffDiv+' מ-'+A+' פעילים)':''}`}${Object.keys(P.minQ).length?' · מינימום נוכחים: '+Object.entries(P.minQ).map(([q,v])=>v+' '+esc(qualName(q))).join(', '):''}</span></summary>
     <div class="row" style="align-items:flex-end;margin-top:12px">
       <label class="f">שם<input type="text" id="lp-name" value="${esc(p.name||'')}" data-w></label>
       <label class="f">תחילת התקופה<input type="date" id="lp-start" value="${esc(p.start)}" data-w></label>
@@ -1946,7 +2033,7 @@ function vLeave(){
   const summary=`<div class="summary">${p.off&&halfN.length?`<span class="b"><b>${halfN.length}</b> אנשים עם חצי סוף שבוע: ${halfN.map(r=>esc(r.w.name)+' '+r.halfWk.join(', ')).join(' · ')}</span>`:''}<span>לכל אדם: <b>${dRange}</b> ימי חופש</span><span><b>${kRange}</b> סופי שבוע</span>${totReq?`<span><b>${totOk}/${totReq}</b> בקשות אושרו</span>`:''}${flagged.length?`<span class="w"><b>${flagged.length}</b> אנשים עם בקשות שדורשות תשומת לב</span>`:''}${st.qShort.length?`<span class="b"><b>${st.qShort.length}</b> ימים בלי מספיק בעלי הכשרה</span>`:''}${st.single.length?`<span class="w"><b>${st.single.reduce((a,r)=>a+r.single.length,0)}</b> פעמים יום אחד בבסיס בין חופשות</span>`:''}${st.solved&&st.rows.some(r=>r.av&&r.av.hits.length)?`<span class="w"><b>${st.rows.filter(r=>r.av&&r.av.hits.length).length}</b> אנשים בחופשה ביום שביקשו להימנע ממנו</span>`:''}${st.solved&&st.rhOver.length?`<span class="w"><b>${st.rhOver.length}</b> אנשים חרגו מהקצב שביקשו</span>`:''}${st.gaps.length?`<span class="b"><b>${st.gaps.length}</b> אנשים יותר מ-${P.maxGap} ימים ברצף בלי חופשה</span>`:''}${st.long.length?`<span class="b"><b>${st.long.length}</b> אנשים עם חופשה של יותר מ-${P.maxRun} ימים ברצף בלי אישור</span>`:''}${p.solvedBy?`<span>${esc(p.solvedBy)}</span>`:''}</div>`;
   const offSets=st.rows.map(r=>new Set((p.off||{})[r.w.id]||[]));
   const pinsOf=w=>(p.pins||{})[w.id]||{};
-  const grid=`<div class="scroll lvwrap"><table class="lv"><thead><tr><th class="nm">שם</th>${ds.map(x=>{const d=new Date(dparse(x));return `<th class="${wkSet.has(ds.indexOf(x))?'we':''}${d.getDay()===0?' sun':''}" title="${fDay(dparse(x))}"><span>${DAYS_S[d.getDay()].replace('׳','')}</span><b>${d.getDate()}</b></th>`}).join('')}<th class="tot">ימים</th><th class="tot">סופ״ש</th><th class="tot">בקשות</th></tr></thead>
+  const grid=`<div class="scroll lvwrap"><table class="lv"><thead><tr><th class="nm">שם</th>${ds.map(x=>{const d=new ZD(dparse(x));return `<th class="${wkSet.has(ds.indexOf(x))?'we':''}${d.getDay()===0?' sun':''}" title="${fDay(dparse(x))}"><span>${DAYS_S[d.getDay()].replace('׳','')}</span><b>${d.getDate()}</b></th>`}).join('')}<th class="tot">ימים</th><th class="tot">סופ״ש</th><th class="tot">בקשות</th></tr></thead>
     <tbody>${st.rows.map((r,k)=>{const pins=pinsOf(r.w);const reqDays=new Set(r.reqs.flatMap(q=>q.days.map(i=>ds[i])));const okDays=new Set(r.reqs.filter(q=>q.ok).flatMap(q=>q.days.map(i=>ds[i])));
       return `<tr><th class="nm" scope="row">${esc(r.w.name)}${r.join?` <small class="muted" style="font-weight:400">מ-${fD(r.join)}</small>`:''}${r.w.end?` <small class="muted" style="font-weight:400">עד ${fD(dadd(r.w.end,-1))}</small>`:''}${r.flags.length?' <span class="flag" title="'+esc(r.flags.join(' '))+'">!</span>':''}${r.single.length?' <span class="flag" title="'+esc('יום אחד בבסיס בין חופשות: '+r.single.join(', '))+'">!</span>':''}${r.gaps.length?' <span class="flag bad" title="'+esc('ברצף בלי חופשה: '+r.gaps.map(g=>g.label+' ('+g.len+' ימים)').join(', '))+'">!</span>':''}${r.long.length?' <span class="flag bad" title="'+esc('חופשה של יותר מ-'+P.maxRun+' ימים ברצף בלי אישור: '+r.long.join(', '))+'">!</span>':''}</th>${ds.map((x,i)=>{const on=offSets[k].has(x),pin=x in pins;
         const cls=[on?(okDays.has(x)?'r':'a'):(reqDays.has(x)?'x':''),pin?(pins[x]?'p1':'p0'):'',wkSet.has(i)?'we':'',i<P.jn[k]||i>=(P.en?.[k]??n)||P.sick?.[k]?.[i]?'pre':''].filter(Boolean).join(' ');
@@ -2003,11 +2090,11 @@ function vLeaveResult(o={}){
   const rows=P.act.map(w=>({w,off:new Set(p.off[w.id]||[])}));
   return `<div class="bar">${ps.length>1?`<select id="lp-sel" aria-label="תוכנית">${ps.map(x=>`<option value="${x.id}" ${x.id===p.id?'selected':''}>${esc(x.name||fD(x.start))}</option>`).join('')}</select>`:''}
       <span class="muted">${fD(ds[0])}–${fD(ds[ds.length-1])}</span></div>
-    <div class="scroll lvwrap"><table class="lv"><thead><tr><th class="nm">שם</th>${ds.map((x,i)=>{const d=new Date(dparse(x));return `<th class="${wkSet.has(i)?'we':''}${d.getDay()===0?' sun':''}" title="${fDay(dparse(x))}"><span>${DAYS_S[d.getDay()].replace('׳','')}</span><b>${d.getDate()}</b></th>`}).join('')}<th class="tot">ימים</th></tr></thead>
+    <div class="scroll lvwrap"><table class="lv"><thead><tr><th class="nm">שם</th>${ds.map((x,i)=>{const d=new ZD(dparse(x));return `<th class="${wkSet.has(i)?'we':''}${d.getDay()===0?' sun':''}" title="${fDay(dparse(x))}"><span>${DAYS_S[d.getDay()].replace('׳','')}</span><b>${d.getDate()}</b></th>`}).join('')}<th class="tot">ימים</th></tr></thead>
     <tbody>${rows.map(r=>`<tr><th class="nm" scope="row">${esc(r.w.name)}</th>${ds.map((x,i)=>`<td class="${wkSet.has(i)?'we':''}"><span class="lc ${r.off.has(x)?'a':''}" aria-label="${esc(r.w.name)} ${fDay(dparse(x))}: ${r.off.has(x)?'חופשה':'בבסיס'}"></span></td>`).join('')}<td class="tot">${r.off.size}</td></tr>`).join('')}</tbody></table></div>
     <div class="reqlist" style="margin-top:16px">${rows.map(r=>`<div class="reqp"><b>${esc(r.w.name)}</b><div class="muted" style="font-size:14px;margin-top:4px">${dateRuns(r.off).map(runLabel).join(', ')||'—'}</div></div>`).join('')}</div>`;
 }
-function nextSunday(){const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()+((7-d.getDay())%7||7));return dkey(d.getTime())}
+function nextSunday(){const d=new ZD();d.setHours(0,0,0,0);d.setDate(d.getDate()+((7-d.getDay())%7||7));return dkey(d.getTime())}
 function readPlanForm(p){
   const v=id=>document.getElementById(id)?.value;
   const minQual={};document.querySelectorAll('[data-minq]').forEach(i=>{if(+i.value>0)minQual[i.dataset.minq]=Math.floor(+i.value)});
@@ -2119,7 +2206,7 @@ function rejectReport(p,P,st){
       const byReq=away.filter(r2=>reqTag(r2,i)==='בקשה').length;
       why.push({t:'full',s:`${full.length>1?'בימים '+rangesOf(ds,full):'ב-'+fD(ds[i])} כבר ${cap[i]} בחופשה, המקסימום${full.length>1?' (למשל ב-'+fD(ds[i])+')':''}: ${away.map(r2=>r2.w.name+' ('+reqTag(r2,i)+')').join(', ')}.${byReq===away.length?' כולם בבקשות שאושרו.':' את מי שהוקצה אפשר להזיז רק על חשבון הימים או סוף השבוע שלו.'}`})}
     for(const qq in minQ){if(!(w.quals||[]).includes(qq))continue;
-      const bad=missing.filter(i=>st.rows.filter(r2=>(r2.w.quals||[]).includes(qq)&&!offSets[r2.w.id].has(ds[i])).length-1<minQ[qq]);
+      const bad=missing.filter(i=>st.rows.filter(r2=>(r2.w.quals||[]).includes(qq)&&P.avail(r2.k,i)&&!offSets[r2.w.id].has(ds[i])).length-1<minQ[qq]);
       if(bad.length){const i=bad[0];const away=st.rows.filter(r2=>(r2.w.quals||[]).includes(qq)&&offSets[r2.w.id].has(ds[i]));
         why.push({t:'qual',s:`צריך לפחות ${minQ[qq]} ${qualName(qq)} נוכחים${bad.length>1?' (למשל ב-'+fD(ds[i])+')':' ב-'+fD(ds[i])}, ו${away.length?'כבר בחופשה: '+away.map(r2=>r2.w.name+' ('+reqTag(r2,i)+')').join(', '):'אין מספיק'}.`})}}
     const rank={pin:0,qual:1,quota:2,weekend:3,full:4};why.sort((a,b)=>rank[a.t]-rank[b.t]);
@@ -2246,7 +2333,7 @@ async function dayCanvas(k){
   ctx.strokeStyle=IMG.line;ctx.beginPath();ctx.moveTo(P,y);ctx.lineTo(W-P,y);ctx.stroke();
   y+=20;
   for(const l of offLines){y+=40;ctx.textAlign='right';ctx.fillStyle=IMG.ink;ctx.font=`400 28px ${FB}`;ctx.fillText(l,W-P,y)}
-  ctx.textAlign='right';ctx.fillStyle=IMG.muted;ctx.font=`400 22px ${FB}`;const d=new Date();
+  ctx.textAlign='right';ctx.fillStyle=IMG.muted;ctx.font=`400 22px ${FB}`;const d=new ZD();
   ctx.fillText(`עודכן ${d.getDate()}.${d.getMonth()+1} ${pad(d.getHours())}:${pad(d.getMinutes())}`,W-P,cv.height-34);
   return cv}
 const canvasBlob=cv=>new Promise(r=>cv.toBlob(r,'image/png'));
@@ -2282,7 +2369,7 @@ async function leavePdfPages(p,from,to){
   txt(`${p.name||'תוכנית חופשות'} · ${p.status==='approved'?'מאושרת':'טיוטה'}`,PDFM,y+100,`400 24px ${FB}`,C.muted,'left');
   ctx.fillStyle=C.ink;ctx.fillRect(PDFM,y+122,W,4);y+=160;
   for(const d of days){const h=blockH(d);if(y+h>PDFH-PDFM-40){newPage()}
-    const dt=new Date(dparse(d.k));
+    const dt=new ZD(dparse(d.k));
     txt(`יום ${DAYS[dt.getDay()]}`,R,y+40,`400 38px ${FD}`,C.ink);ctx.font=`400 38px ${FD}`;
     const dw=ctx.measureText(`יום ${DAYS[dt.getDay()]} `).width;txt(fD(d.k),R-dw,y+40,`400 32px ${FD}`,C.muted);
     const top=y+HEAD-8,bh=boxH(d);
@@ -2300,7 +2387,7 @@ async function leavePdfPages(p,from,to){
   ctx.font=`400 22px ${FB}`;const lines=[];for(const n of note){let line='';for(const w of n.split(' ')){const t=line?line+' '+w:w;if(ctx.measureText(t).width>W&&line){lines.push(line);line=w}else line=t}lines.push(line)}
   if(y+lines.length*34+20>PDFH-PDFM-40)newPage();
   lines.forEach((l,i)=>txt(l,R,y+10+i*34,`400 22px ${FB}`,C.muted));
-  const now=new Date();
+  const now=new ZD();
   pages.forEach((c,i)=>{const x=c.getContext('2d');x.direction='rtl';x.font=`400 20px ${FB}`;x.fillStyle=C.muted;
     x.textAlign='right';x.fillText(`עמוד ${i+1} מתוך ${pages.length}`,R,PDFH-PDFM/2);
     x.textAlign='left';x.fillText(`הופק ${now.getDate()}.${now.getMonth()+1}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`,PDFM,PDFH-PDFM/2)});
@@ -2381,10 +2468,10 @@ async function leaveXlsx(p,from,to){
   const EJ=await loadExcelJS(),wb=new EJ.Workbook();
   const ws=wb.addWorksheet('נוכחות',{views:[{rightToLeft:true,state:'frozen',xSplit:1,ySplit:1}]});
   const days=[];for(let k=from;k<=to&&days.length<120;k=dadd(k,1))days.push(k);
-  const people=activeArr().slice().sort((a,b)=>a.name.localeCompare(b.name,'he'));
+  const people=leaveArr().slice().sort((a,b)=>a.name.localeCompare(b.name,'he'));
   ws.columns=[{width:20},...days.map(()=>({width:13}))];
   const solid=argb=>({type:'pattern',pattern:'solid',fgColor:{argb},bgColor:{argb}});
-  const hdr=ws.addRow(['שם',...days.map(k=>{const d=new Date(dparse(k));return `${d.getDate()}/${d.getMonth()+1}`})]);hdr.height=22;
+  const hdr=ws.addRow(['שם',...days.map(k=>{const d=new ZD(dparse(k));return `${d.getDate()}/${d.getMonth()+1}`})]);hdr.height=22;
   hdr.eachCell(c=>{c.fill=solid('FFE0457B');c.font={bold:true,color:{argb:'FFFFFFFF'}};c.alignment={horizontal:'center',vertical:'middle'}});
   const q=v=>'"'+v.replace(/"/g,'""')+'"',list=q(Object.values(XS).join(','));
   for(const w of people){const r=ws.addRow([w.name,...days.map(k=>leaveStatus(p,w,k))]);r.height=20;
@@ -2484,10 +2571,10 @@ function boardHtml(k){
   for(let h=h0;h<=h1;h++){const t=d0+h*H,yy=y(t),lab=pad(((h%24)+24)%24)+':00';
     ruler+=`<span class="rl ${h%24===0&&h!==h0?'midnight':''}" style="top:${yy}px">${h%24===0&&h!==h0?`<b>${fDayS(t)}</b>`:''}${lab}</span>`;
     grid+=`<i class="gl" style="top:${yy}px"></i>`}
-  if(n) for(let h=h0;h<h1;h++){const t=d0+h*H,hd=new Date(t+H/2);const f=hourFactor(hd.getHours()+.5,n);
+  if(n) for(let h=h0;h<h1;h++){const t=d0+h*H,hd=new ZD(t+H/2);const f=hourFactor(hd.getHours()+.5,n);
     if(f>1.001) night+=`<i class="nb" style="top:${y(t)}px;height:${ppH}px;opacity:${Math.min(1,(f-1)/Math.max(.01,n.peak))}"></i>`}
   // a small moon at the first shaded night hour on the board
-  const moon=n?(()=>{for(let h=h0;h<h1;h++){const hd=new Date(d0+h*H+H/2);if(hourFactor(hd.getHours()+.5,n)>1.001)return `<svg class="moon" style="top:${y(d0+h*H)+6}px" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 1.5a6.5 6.5 0 1 0 4 11.6A5.5 5.5 0 0 1 10.5 1.5z" fill="currentColor"/></svg>`}return ''})():'';
+  const moon=n?(()=>{for(let h=h0;h<h1;h++){const hd=new ZD(d0+h*H+H/2);if(hourFactor(hd.getHours()+.5,n)>1.001)return `<svg class="moon" style="top:${y(d0+h*H)+6}px" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 1.5a6.5 6.5 0 1 0 4 11.6A5.5 5.5 0 0 1 10.5 1.5z" fill="currentColor"/></svg>`}return ''})():'';
   const nowY=isToday&&now>=d0+h0*H&&now<=d0+h1*H?y(now):null;
   const cols=groups.map(G=>{
     const lanes=[];const placed=G.list.map(s=>{let l=lanes.findIndex(e=>e<=cs(s));if(l<0){l=lanes.length;lanes.push(0)}lanes[l]=ce(s);return {s,l}});
@@ -2534,7 +2621,7 @@ function personHtml(k,pid){
     ${later.length?`<h4 class="later">בימים הקרובים</h4><ul class="laterlist">${later.map(s=>`<li style="--c:${colorVar(typeOf(s).color)}"><span class="mono">${fDayS(s.start)} ${fT(s.start)}–${fT(s.end)}</span> ${esc(typeOf(s).name)}${s.note?` <span class="muted">· ${esc(s.note)}</span>`:''}</li>`).join('')}</ul>`:''}`;
 }
 function vDay(k,opts={}){
-  const mode=S.dayMode==='person'?'person':'task',d=new Date(dparse(k));
+  const mode=S.dayMode==='person'?'person':'task',d=new ZD(dparse(k));
   const head=`<div class="dayhero">
       <div class="dh-date"><span class="dh-dow">יום ${DAYS[d.getDay()]}</span><span class="dh-dm mono">${d.getDate()}.${d.getMonth()+1}</span>${k===dkey(Date.now())?'<span class="dh-today">היום</span>':''}</div>
       <div class="dh-ctrl">${dayNavHtml(k)}
@@ -2670,10 +2757,10 @@ async function personLeavePage(p,w){
   DAYS_S.forEach((d,c)=>txt(d,R-c*cw-cw/2,y,`600 22px ${FB}`,C.muted,'center'));y+=16;
   for(let w0=s0;w0<=e0;w0=dadd(w0,7)){for(let c=0;c<7;c++){const k=dadd(w0,c),inP=k>=ds[0]&&k<=ds[ds.length-1],on=set.has(k),gone=goneBy(w,k),xx=R-(c+1)*cw;
       x.fillStyle=on?C.lvS:inP?'#fff':C.band;x.fillRect(xx+3,y+3,cw-6,ch-6);x.strokeStyle=on?C.lv:C.line;x.lineWidth=on?3:1;x.strokeRect(xx+3,y+3,cw-6,ch-6);
-      const d=new Date(dparse(k));txt(`${d.getDate()}.${d.getMonth()+1}`,xx+cw/2,y+ch/2+9,`${on?600:400} 22px ${FB}`,on?C.lv:inP&&!gone?C.ink:C.out,'center');
+      const d=new ZD(dparse(k));txt(`${d.getDate()}.${d.getMonth()+1}`,xx+cw/2,y+ch/2+9,`${on?600:400} 22px ${FB}`,on?C.lv:inP&&!gone?C.ink:C.out,'center');
       if(k===today){x.fillStyle=C.ink;x.fillRect(xx+12,y+ch-12,cw-24,3)}}
     y+=ch;if(y>PDFH-PDFM-60)break}
-  const now=new Date();x.direction='rtl';txt(`הופק ${now.getDate()}.${now.getMonth()+1}.${now.getFullYear()}`,L,PDFH-PDFM/2,`400 20px ${FB}`,C.muted,'left');
+  const now=new ZD();x.direction='rtl';txt(`הופק ${now.getDate()}.${now.getMonth()+1}.${now.getFullYear()}`,L,PDFH-PDFM/2,`400 20px ${FB}`,C.muted,'left');
   return cv}
 document.addEventListener('input',e=>{if(e.target.id==='lr-note') S.lrForm={...(S.lrForm||{}),note:e.target.value}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal').hidden)closeModal();
@@ -2681,6 +2768,24 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#modal').hidden
 function arm(btn,fn){if(!btn)return;const t=btn.textContent;btn.onclick=()=>{if(btn.dataset.armed){fn();return}btn.dataset.armed='1';btn.textContent='לחצו שוב למחיקה';btn.classList.add('armed');setTimeout(()=>{delete btn.dataset.armed;btn.textContent=t;btn.classList.remove('armed')},3500)}}
 const qualOptions=(sel,withGeneral=true)=>(withGeneral?`<option value="" ${!sel?'selected':''}>כללי</option>`:'')+cfg().quals.map(q=>`<option value="${q.id}" ${sel===q.id?'selected':''}>${esc(q.name)}</option>`).join('');
 
+/* Two-step swaps for a slot: someone who can't take it only because of ONE other future, unlocked assignment of his
+   (it overlaps or leaves too little rest) takes this slot, and a third person, with full rest, takes his old place.
+   Up to five options, best-ranked first. */
+function swapOptions(s,idx,c){const sl=s.slots[idx],now=Date.now(),out=[];if(s.start<=now)return out;
+  for(const r of rank(s,sl.q,c,idx)){const w=r.w;if(out.length>=5)break;
+    if(r.blocked&&r.blocked!=='משובץ במקביל')continue;if(!r.blocked&&r.deficit<=0.01)continue;
+    const bad=(c.iv[w.id]||[]).filter(v=>{if(v.id===s.id)return false;if(v.s<s.end&&v.e>s.start)return true;
+      if(v.e<=s.start)return s.start-v.e<restAfter(S.shifts[v.id],v.e-v.s);return v.s-s.end<restAfter(s,s.end-s.start)});
+    if(bad.length!==1)continue;const o=S.shifts[bad[0].id];if(!o||o.start<=now||!S.types[o.typeId])continue;
+    const j=(o.slots||[]).findIndex(x=>x.w===w.id&&!x.lk);if(j<0)continue;
+    const c2=buildCtx((x,i)=>(x.id===s.id&&i===idx)||(x.id===o.id&&i===j));
+    const rc=restCheck(c2.iv[w.id],s.start,s.end,s.id);if(rc.overlap||rc.deficit>0.01)continue;
+    if(nightRepeat(s,(c2.iv[w.id]||[]).map(v=>S.shifts[v.id]).filter(Boolean)))continue;
+    ctxAdd(c2,w.id,s);
+    const o2={...o,slots:o.slots.map((x,i)=>i===j?{...x,w:''}:x)};
+    const take=rank(o2,o.slots[j].q,c2,j).find(x=>!x.blocked&&x.deficit<=0.01&&x.w.id!==w.id);
+    if(take)out.push({w,o,j,c:take.w})}
+  return out}
 function slotModal(sid,idx){
   const s=S.shifts[sid];if(!s)return;const sl=s.slots[idx];
   const c=buildCtx((x,i)=>x.id===sid&&i===idx);
@@ -2691,6 +2796,8 @@ function slotModal(sid,idx){
   list.forEach(r=>{if(r.blocked!=='משובץ במקביל')return;
     const clash=Object.values(S.shifts).filter(o=>o.id!==sid&&o.start<s.end&&o.end>s.start).flatMap(o=>o.slots.filter(x=>x.w===r.w.id).map(x=>({o,x})));
     if(clash.length&&clash.every(({o,x})=>!x.lk&&o.start>now)){r.movable=clash.map(({o})=>typeOf(o).name+' '+fT(o.start)).join(', ')}});
+  const swaps=swapOptions(s,idx,c);
+  const swapRows=swaps.length?`<h4 style="margin:14px 0 6px">החלפה בשני שלבים</h4><p class="hint" style="margin-top:0">${firstOk?'':'אין מי שפנוי עם מנוחה מלאה. '}אחד נכנס לכאן, ומישהו עם מנוחה מלאה לוקח את המשימה שהוא עוזב. שניהם ננעלים.</p><div class="cands">${swaps.map((x,i)=>`<button class="cand" data-swap="${i}"><span><b>${esc(x.w.name)}</b> לכאן</span><span class="st w">${esc(x.c.name)} במקומו</span><span class="m">${esc(typeOf(x.o).name)} ${fDayS(x.o.start)} ${fT(x.o.start)}–${fT(x.o.end)}</span></button>`).join('')}</div>`:'';
   const rows=list.map(r=>`<button class="cand ${r.w.id===sl.w?'cur':''}" data-pick="${r.w.id}" ${r.blocked&&!r.movable?'disabled':''}>
      <span><b>${esc(r.w.name)}</b>${(r.w.quals||[]).map(q=>`<span class="tag">${esc(qualName(q))}</span>`).join('')}${r===firstOk?' <span class="st ok">מומלץ</span>':''}</span>
      <span class="st ${r.movable?'w':r.blocked?'b':r.deficit>0.01?'w':'n'}">${r.movable?'יועבר מ'+esc(r.movable):r.blocked?esc(r.blocked):r.deficit>0.01?'חסרות '+fH(r.deficit)+' מנוחה':'מנוחה תקינה'}</span>
@@ -2698,10 +2805,17 @@ function slotModal(sid,idx){
   const dlg=openModal(`${t.name} · ${fDayS(s.start)} ${fT(s.start)}–${fT(s.end)}`,
    `<div class="row"><span>משבצת: <span class="tag">${esc(qualName(sl.q))}</span></span>${sl.w?`<span class="muted">כעת: <b style="color:var(--ink)">${esc(wName(sl.w))}</b>${sl.lk?' (נעול)':''}</span>`:''}</div>
     <p class="hint">בחירה ידנית מקבעת את האדם במשימה (נעילה). שיבוצים אחרים שלו שמתנגשים או פוגעים במנוחה מועברים אוטומטית לאחרים, ו"שיבוץ מחדש" לא יזיז אותו. הרשימה ממוינת לפי מנוחה, ואז לפי שעות מצטברות בתוספת העדפות (ירוק = העדפה בעד, אפור = נגד).</p>
-    <div class="cands">${rows||'<p class="muted" style="padding:12px">אין אף אחד עם ההכשרה הנדרשת.</p>'}</div>`,
+    <div class="cands">${rows||'<p class="muted" style="padding:12px">אין אף אחד עם ההכשרה הנדרשת.</p>'}</div>${swapRows}`,
    `<div class="r">${sl.w?'<button class="btn danger" data-clear>הסרת שיבוץ</button>':''}${sl.w&&sl.lk?'<button class="btn" data-unlock>שחרור נעילה</button>':''}</div><div class="r"><button class="btn" data-auto>שיבוץ אוטומטי</button></div>`);
   const put=async(w,lk)=>{const slots=s.slots.map(x=>({...x}));slots[idx]={...slots[idx],w,lk};closeModal();if(await save('shifts',sid,{...s,slots}))return true};
   dlg.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{closeModal();pinAndAdjust(sid,idx,b.dataset.pick)});
+  dlg.querySelectorAll('[data-swap]').forEach(b=>b.onclick=async()=>{const x=swaps[+b.dataset.swap];closeModal();if(!x||!guardWrite())return;
+    const s1=s.slots.map((y,i)=>i===idx?{...y,w:x.w.id,lk:true}:{...y}),o1=x.o.slots.map((y,i)=>i===x.j?{...y,w:x.c.id,lk:true}:{...y});
+    const r1=await saveSlots(x.o.id,slotKey(x.o.slots),o1);if(r1!=='ok'){if(r1!=='fail')toast('המשימה השנייה השתנתה בינתיים – לא בוצע');return}
+    const r2=await saveSlots(sid,slotKey(s.slots),s1);
+    if(r2!=='ok'){await saveSlots(x.o.id,slotKey(o1),x.o.slots);if(r2!=='fail')toast('המשמרת השתנתה בינתיים – לא בוצע');return}
+    offerUndo({[sid]:s.slots,[x.o.id]:x.o.slots},{[sid]:slotKey(s1),[x.o.id]:slotKey(o1)});
+    toast(`${x.w.name} שובץ כאן · ${x.c.name} במקומו ב${typeOf(x.o).name} ${fDayS(x.o.start)} ${fT(x.o.start)}`)});
   const cl=dlg.querySelector('[data-clear]');if(cl)cl.onclick=()=>put('',false);
   const ul=dlg.querySelector('[data-unlock]');if(ul)ul.onclick=()=>put(sl.w,false);
   dlg.querySelector('[data-auto]').onclick=async()=>{closeModal();const slots=s.slots.map(x=>({...x}));slots[idx]={...slots[idx],w:'',lk:false};await autoFill([sid],false,{[sid]:{...s,slots}})};
@@ -2715,18 +2829,18 @@ function slotModal(sid,idx){
 const SERIES_DAYS=14;
 const seriesMade=new Set();
 // optional daily window (sr.win={from,to} in hours, may run past midnight, e.g. 18→6): only turns that start inside it
-const inWin=(sr,t)=>{const w=sr.win;if(!w)return true;const h=new Date(t).getHours()+new Date(t).getMinutes()/60;return w.from<w.to?h>=w.from&&h<w.to:(h>=w.from||h<w.to)};
+const inWin=(sr,t)=>{const w=sr.win;if(!w)return true;const h=new ZD(t).getHours()+new ZD(t).getMinutes()/60;return w.from<w.to?h>=w.from&&h<w.to:(h>=w.from||h<w.to)};
 function seriesSlotsDue(sr,upTo){const out=[],d=(+sr.durH||4)*H,every=(+sr.everyH||+sr.durH||4)*H;if(!(every>0&&d>0))return out;
   const stop=Math.min(sr.end==null?Infinity:sr.end,upTo);
-  for(let k=0;k<20000;k++){const s0=sr.start+k*every;if(s0>=stop)break;if(!inWin(sr,s0))continue;let e0=s0+d;if(sr.end!=null)e0=Math.min(e0,sr.end);if(e0>s0)out.push([k,s0,e0])}
+  for(let k=0;k<20000;k++){const s0=wallAdd(sr.start,k*every);if(s0>=stop)break;if(!inWin(sr,s0))continue;let e0=wallAdd(s0,d);if(sr.end!=null)e0=Math.min(e0,sr.end);if(e0>s0)out.push([k,s0,e0])}
   return out}
 async function ensureOne(sr,upTo){
-  if(!S.types[sr.typeId]) return [];
+  if(!S.types[sr.typeId]||S.types[sr.typeId].archived) return [];
   const skip=new Set(sr.skip||[]),made=[];
   const todo=seriesSlotsDue(sr,upTo).filter(([k,,e0])=>{const id=sr.id+'_'+k;return !skip.has(k)&&e0>(sr.createdAt||0)-H&&!S.shifts[id]&&!seriesMade.has(id)});
   for(let i=0;i<todo.length;i+=20){
     await Promise.all(todo.slice(i,i+20).map(([k,s0,e0])=>{const id=sr.id+'_'+k;seriesMade.add(id);made.push(id);
-      return db.collection('shifts').doc(id).set({typeId:sr.typeId,start:s0,end:e0,note:sr.note||'',exclude:sr.exclude||[],slots:((sr.dowSlots&&sr.dowSlots[new Date(s0).getDay()])||sr.slots||['']).map(q=>({q,w:'',lk:false})),seriesId:sr.id,seriesIdx:k,createdAt:Date.now()})}))}
+      return db.collection('shifts').doc(id).set({typeId:sr.typeId,start:s0,end:e0,note:sr.note||'',exclude:sr.exclude||[],slots:((sr.dowSlots&&sr.dowSlots[new ZD(s0).getDay()])||sr.slots||['']).map(q=>({q,w:'',lk:false})),seriesId:sr.id,seriesIdx:k,createdAt:Date.now()})}))}
   return made}
 let ensuring=false;
 async function ensureSeries(){
@@ -2749,7 +2863,7 @@ const excludeBox=(sel,attr)=>`<details class="exbox" ${sel.length?'open':''}><su
   <div class="chk" style="margin-top:8px">${workersArr().filter(w=>w.active!==false||sel.includes(w.id)).map(w=>`<label><input type="checkbox" ${attr}="${w.id}" ${sel.includes(w.id)?'checked':''}> ${esc(w.name)}</label>`).join('')}</div></details>`;
 const readExclude=(root,attr)=>[...root.querySelectorAll(`[${attr}]:checked`)].map(i=>i.getAttribute(attr));
 function shiftModal(sid){
-  const types=Object.values(S.types).sort(byName);
+  const types=Object.values(S.types).filter(t=>!t.archived||(sid&&S.shifts[sid]?.typeId===t.id)).sort(byName);
   if(!types.length){toast('קודם צריך להגדיר סוג משימה');S.view='settings';render();return}
   const ex=sid?S.shifts[sid]:null,sr=ex?.seriesId?S.series?.[ex.seriesId]:null;
   const t0=ex?S.types[ex.typeId]||types[0]:types[0];
@@ -2809,7 +2923,7 @@ function shiftModal(sid){
       const srid=newId('series'),body={typeId,start,end:isFinite(endV)?endV:null,durH:d,everyH:every,slots:slots.map(x=>x.q),note,skip:[],exclude:readExclude(dlg,'data-ex'),createdAt:Date.now()};
       if(!(await save('series',srid,body)))return;
       ids=await ensureOne({...body,id:srid},Date.now()+SERIES_DAYS*24*H);
-      toast(`נוצרה משימה מתמשכת · ${ids.length} משמרות ${body.end==null?`ל-${SERIES_DAYS} הימים הקרובים (יתווספו עוד עם הזמן)`:'עד הסיום'}`);
+      toast(`נוצרה משימה מתמשכת · ${ids.length} משמרות ${body.end==null||body.end>Date.now()+SERIES_DAYS*24*H?`ל-${SERIES_DAYS} הימים הקרובים (יתווספו עוד עם הזמן)`:'עד הסיום'}`);
     }
     S.everWrote=true;
     if(auto&&ids.length){const now=Date.now(),near=ids.filter(id=>true);await waitFor(()=>near.every(id=>S.shifts[id]));
@@ -2832,6 +2946,8 @@ function seriesModal(id){
     closeModal();
     if(delAll){if(!(await remove('series',id)))return}else if(!(await save('series',id,{...sr,end,note,exclude})))return;
     for(const x of cut) await remove('shifts',x.id);
+    let resized=0;if(!delAll){const cutIds=new Set(cut.map(x=>x.id));
+      for(const r of seriesBoundary(sr,end,Object.values(S.shifts).filter(x=>!cutIds.has(x.id)),now)){const x=S.shifts[r.id];if(x&&await save('shifts',x.id,{...x,end:r.end}))resized++}}
     // future shifts of the task get the exclusion list; excluded people are taken off and the slots refilled
     let refill=[];if(!delAll){const cutIds=new Set(cut.map(x=>x.id));
       for(const x of Object.values(S.shifts)){if(x.seriesId!==id||x.start<=now||cutIds.has(x.id))continue;
@@ -2840,11 +2956,20 @@ function seriesModal(id){
         if(await save('shifts',x.id,{...x,exclude,slots:x.slots.map(y=>exclude.includes(y.w)?{...y,w:'',lk:false}:y)})&&hit)refill.push(x.id)}}
     if(!delAll) await ensureOne({...sr,end,note,exclude,id},Date.now()+SERIES_DAYS*24*H);
     if(refill.length){await waitFor(()=>refill.every(i=>S.shifts[i]&&S.shifts[i].slots.every(y=>!exclude.includes(y.w))));await autoFill(refill,false,null,`${refill.length} משמרות עודכנו – מי שהוצא הוחלף`)}
-    toast(delAll?`המשימה נמחקה · ${cut.length} משמרות עתידיות הוסרו (ההיסטוריה נשמרת)`:`נשמר${cut.length?` · ${cut.length} משמרות אחרי הסיום הוסרו`:''}`)};
+    toast(delAll?`המשימה נמחקה · ${cut.length} משמרות עתידיות הוסרו (ההיסטוריה נשמרת)`:`נשמר${cut.length?` · ${cut.length} משמרות אחרי הסיום הוסרו`:''}${resized?` · המשמרת האחרונה עודכנה לסיום החדש`:''}`)};
   $m('#s-save').onclick=()=>{const e=fromInput($m('#s-end').value);if(isFinite(e)&&e<=sr.start){toast('הסיום חייב להיות אחרי ההתחלה');return}apply(isFinite(e)?e:null,$m('#s-note').value.trim(),false,readExclude(dlg,'data-sx'))};
   $m('#s-stop').onclick=()=>apply(Math.max(sr.start+H,roundHour(Date.now()+H)),sr.note||'',false,readExclude(dlg,'data-sx'));
   arm($m('#s-del'),()=>apply(null,'',true));
 }
+// When a recurring task's end changes, the shift at the boundary follows it: one that now runs past the new end is cut
+// at it, and the one the old end had cut short grows back to its full length (up to the new end). Shifts that have
+// already ended are left alone. Returns [{id,end}].
+function seriesBoundary(sr,newEnd,list,now){const out=[];const d=(+sr.durH||4)*H;
+  for(const x of list){if(x.seriesId!==sr.id||x.end<=now)continue;const full=wallAdd(x.start,d);let ne=x.end;
+    if(newEnd!=null&&x.start<newEnd&&x.end>newEnd)ne=newEnd;
+    else if(sr.end!=null&&x.end===sr.end&&full>x.end)ne=newEnd==null?full:Math.min(full,newEnd);
+    if(ne!==x.end&&ne>x.start)out.push({id:x.id,end:ne})}
+  return out}
 const waitFor=(fn,ms=6000)=>new Promise(res=>{const t0=Date.now();(function tick(){if(fn()||Date.now()-t0>ms)res();else setTimeout(tick,120)})()});
 
 function workerModal(wid){
@@ -2904,7 +3029,14 @@ function workerModal(wid){
     const avg=others.reduce((a,w)=>a+(c.load[w.id]||0),0)/others.length;const own=(c.load[wid]||0)-(+ex?.offsetHours||0);
     dlg.querySelector('#w-off').value=Math.round((avg-own)*2)/2};
   dlg.querySelector('[data-close2]').onclick=closeModal;
-  if(ex) arm(dlg.querySelector('#w-del'),async()=>{closeModal();if(await remove('workers',wid))toast('נמחק. השיבוצים בעבר נשארים בהיסטוריה.')});
+  // deleting a person: his future places are emptied and refilled by others; past ones stay in the history
+  if(ex) arm(dlg.querySelector('#w-del'),async()=>{closeModal();const now=Date.now(),name=ex.name;
+    const hit=shiftsArr().filter(s=>s.start>now&&(s.slots||[]).some(x=>x.w===wid));
+    for(const s of hit) if(!(await save('shifts',s.id,{...s,slots:s.slots.map(x=>x.w===wid?{...x,w:'',lk:false}:x)})))return;
+    if(!(await remove('workers',wid)))return;
+    if(!hit.length){toast('נמחק. השיבוצים בעבר נשארים בהיסטוריה.');return}
+    await waitFor(()=>!S.workers[wid]&&hit.every(s=>(S.shifts[s.id]?.slots||[]).every(x=>x.w!==wid)));
+    await autoFill(hit.map(s=>s.id),false,null,`${name} נמחק · ${hit.length} משמרות עתידיות שלו שובצו מחדש`)});
   dlg.querySelector('#w-save').onclick=async()=>{
     const name=dlg.querySelector('#w-name').value.trim();if(!name){toast('חסר שם');return}
     if(un.some(u=>!isFinite(u.s)||!isFinite(u.e)||u.e<=u.s)){toast('באחת מתקופות אי-הזמינות הסיום לפני ההתחלה');return}
@@ -2951,7 +3083,14 @@ function typeModal(tid){
       <p class="hint" style="margin-top:6px">מי שמחזיק באחת ההכשרות המסומנות לא ישובץ במשימות מהסוג הזה. מי שכבר משובץ במשימה עתידית כזו יוחלף.</p></div>`,
    `<div class="r">${ex?'<button class="btn danger" id="t-del">מחיקה</button>':''}</div><div class="r"><button class="btn" data-close2>ביטול</button><button class="btn primary" id="t-save">שמירה</button></div>`);
   dlg.querySelector('[data-close2]').onclick=closeModal;
-  if(ex) arm(dlg.querySelector('#t-del'),async()=>{closeModal();if(await remove('tasktypes',tid))toast('סוג המשימה נמחק')});
+  // deleting a task type: its recurring tasks and future shifts go; if it has history, the type is kept as archived
+  // (hidden from new tasks and settings) so past shifts still show and count correctly
+  if(ex) arm(dlg.querySelector('#t-del'),async()=>{closeModal();const now=Date.now();
+    for(const r of Object.values(S.series||{}).filter(r=>r.typeId===tid)) if(!(await remove('series',r.id)))return;
+    const fut=Object.values(S.shifts).filter(s=>s.typeId===tid&&s.start>now);
+    for(const s of fut) if(!(await remove('shifts',s.id)))return;
+    const past=Object.values(S.shifts).some(s=>s.typeId===tid&&s.start<=now);
+    if(past?await save('tasktypes',tid,{...ex,archived:true}):await remove('tasktypes',tid))toast('סוג המשימה נמחק'+(fut.length?` · ${fut.length} משמרות עתידיות הוסרו`:'')+(past?' · משמרות העבר נשארות בהיסטוריה':''))});
   dlg.querySelector('#t-save').onclick=async()=>{const name=dlg.querySelector('#t-name').value.trim();if(!name){toast('חסר שם');return}
     const slots=[];dlg.querySelectorAll('[data-cnt]').forEach(i=>{const q=i.dataset.cnt;for(let k=0;k<Math.min(30,parseInt(i.value)||0);k++)slots.push(q)});
     slots.sort((a,b)=>(a?0:1)-(b?0:1));
@@ -3056,6 +3195,7 @@ document.addEventListener('change',e=>{
   if(e.target.dataset&&'lrd' in e.target.dataset) S.lrForm={...(S.lrForm||{}),dows:[...document.querySelectorAll('[data-lrd]:checked')].map(x=>+x.dataset.lrd)};
   if(e.target.id==='lp-sel'){S.leaveSel=e.target.value;render()}
   if(e.target.id==='fplan'){S.fairPlanned=e.target.checked;ls.set('fairPlanned',S.fairPlanned);render()}
+  if(e.target.id==='autopub'&&S.isOwner&&S.canWrite)saveCfg({...(S.cfgDoc||{}),autoPub:e.target.checked});
 });
 // Save qualification renames and, if a name is typed in the "new qualification" box, add it too.
 async function saveQuals(){
@@ -3101,7 +3241,7 @@ function cleanSvg(svg){
 // built-in picture: an icon picked from the task's words, on a background that changes with the day
 function fallbackArt(G,k){
   const txt=(G.t.name+' '+(G.note||'')).toLowerCase(),seed=parseInt(hashStr(k+G.key),36)||1;let r=seed;const rnd=()=>{r=(Math.imul(r,1103515245)+12345)>>>0;return r/4294967296};
-  const h0=new Date(G.from).getHours(),night=h0>=20||h0<6;
+  const h0=new ZD(G.from).getHours(),night=h0>=20||h0<6;
   const pal=[['#2f6f9f','#7fb6e3'],['#8a5a9e','#c79be0'],['#3a8768','#79d3ac'],['#b0602a','#f0a56b'],['#a6404d','#ee8a98'],['#5d6c2c','#b4c66f'],['#2a7a84','#6fcad3'],['#7a6845','#d6c08f']][(+G.t.color||0)%8];
   const bg=night?['#0f1a2b','#1e2f4d']:[pal[0],pal[1]];
   const icons={
@@ -3176,7 +3316,7 @@ function dtPicker(id,ms,opt={}){
   const curD=has?dayStart(ms):null,curT=has?fT(ms):'08:00';
   const times=[];for(let m=0;m<24*60;m+=15)times.push(pad(Math.floor(m/60))+':'+pad(m%60));if(!times.includes(curT))times.push(curT),times.sort();
   return `<input type="hidden" id="${id}" value="${has?toInput(ms):''}"><span class="dtp" data-for="${id}">
-    <select data-dtd aria-label="תאריך">${opt.empty?`<option value="" ${has?'':'selected'}>${esc(opt.empty)}</option>`:''}${days.map(t=>`<option value="${dkey(t)}" ${t===curD?'selected':''}>${fDayS(t)}${new Date(t).getFullYear()!==new Date().getFullYear()?'.'+String(new Date(t).getFullYear()).slice(2):''}${t===today?' (היום)':''}</option>`).join('')}</select>
+    <select data-dtd aria-label="תאריך">${opt.empty?`<option value="" ${has?'':'selected'}>${esc(opt.empty)}</option>`:''}${days.map(t=>`<option value="${dkey(t)}" ${t===curD?'selected':''}>${fDayS(t)}${new ZD(t).getFullYear()!==new ZD().getFullYear()?'.'+String(new ZD(t).getFullYear()).slice(2):''}${t===today?' (היום)':''}</option>`).join('')}</select>
     <select data-dtt aria-label="שעה" ${has||!opt.empty?'':'disabled'}>${times.map(x=>`<option ${x===curT?'selected':''}>${x}</option>`).join('')}</select></span>`}
 // keep the two selects in step after code sets the hidden value (e.g. "one day forward")
 function dtRefresh(root,id){const inp=root.querySelector('#'+id),sp=root.querySelector(`.dtp[data-for="${id}"]`);if(!inp||!sp)return;
@@ -3200,9 +3340,8 @@ function offerUndo(before,after){
   bar.innerHTML=`<span>השיבוץ עודכן (${n} ${n===1?'משמרת':'משמרות'})</span><button class="btn" id="undo-go">ביטול השינוי</button><button class="icon-btn" id="undo-x" aria-label="סגירה">×</button>`;bar.hidden=false;
   bar.querySelector('#undo-x').onclick=()=>{bar.hidden=true;S.undo=null};
   bar.querySelector('#undo-go').onclick=async()=>{const u=S.undo;if(!u)return;bar.hidden=true;S.undo=null;let n2=0,skip=0;
-    for(const [id,slots] of Object.entries(u.before)){const cur=S.shifts[id];if(!cur){skip++;continue}
-      if(u.after[id]&&JSON.stringify(cur.slots)!==u.after[id]){skip++;continue}
-      if(await save('shifts',id,{...cur,slots}))n2++}
+    for(const [id,slots] of Object.entries(u.before)){if(!S.shifts[id]||!u.after[id]){skip++;continue}
+      const r=await saveSlots(id,u.after[id],slots);if(r==='ok')n2++;else if(r==='fail')break;else skip++}
     toast(`השינוי בוטל – ${n2} משמרות חזרו למצב הקודם`+(skip?` · ${skip} שונו מאז ולא הוחזרו`:''))};
   undoT=setTimeout(()=>{bar.hidden=true;S.undo=null},120000)}
 
@@ -3262,9 +3401,18 @@ function buildPublicCopy(at){
     if(un.length||w.noShifts)workers[w.id]={...(workers[w.id]||{name:w.name,active:true}),...(un.length?{unavail:un}:{}),...(w.noShifts?{noShifts:true}:{})}}
   const c=cfg();return {v:1,at,from,to,workers,types,shifts,art,leave,config:{quals:c.quals,night:c.night||null,restRatio:c.restRatio,nameStyle:c.nameStyle||null}};
 }
-// compare what is published with what would be published for the same window
-function publicStatus(){if(!PUBSNAP)return 'never';const now=buildPublicCopy(PUBSNAP.at);
-  const strip=o=>JSON.stringify({w:o.workers,t:o.types,s:Object.fromEntries(Object.entries(o.shifts||{}).map(([k,v])=>{const {updatedAt,...r}=v;return [k,r]})),c:o.config,a:Object.keys(o.art||{}).sort(),l:Object.fromEntries(Object.entries(o.leave||{}).map(([k,v])=>{const {at,...r}=v;return [k,r]}))});return strip(now)===strip(PUBSNAP)?(Date.now()-PUBSNAP.at>7*24*H?'old':'ok'):'changed'}
+// the reminder at the top of every manager screen while the public link shows an older schedule
+function pubNoteHtml(){if(!S.isOwner||S.preview||S.dbState!=='ok'||S.altView)return '';const st=publicStatus();if(st!=='changed'&&st!=='never')return '';
+  return `<div class="pubnote"><span>${st==='never'?'הסידור עוד לא פורסם לקישור הציבורי.':'יש שינויים שעוד לא פורסמו לקישור הציבורי – מי שפותח אותו בלי חשבון רואה גרסה ישנה.'}${cfg().autoPub?' הפרסום האוטומטי יפרסם אחרי 3 דקות בלי פעולה.':''}</span><button class="btn primary" data-act="publish">פרסום עכשיו</button></div>`}
+// compare what is published with what would be published for the same window (worked out once per data change)
+let pubStC={v:-1,same:false};
+function publicStatus(){if(!PUBSNAP)return 'never';if(pubStC.v===S.ver)return pubStC.same?(Date.now()-PUBSNAP.at>7*24*H?'old':'ok'):'changed';const now=buildPublicCopy(PUBSNAP.at);
+  const strip=o=>JSON.stringify({w:o.workers,t:o.types,s:Object.fromEntries(Object.entries(o.shifts||{}).map(([k,v])=>{const {updatedAt,...r}=v;return [k,r]})),c:o.config,a:Object.keys(o.art||{}).sort(),l:Object.fromEntries(Object.entries(o.leave||{}).map(([k,v])=>{const {at,...r}=v;return [k,r]}))});pubStC={v:S.ver,same:strip(now)===strip(PUBSNAP)};return pubStC.same?(Date.now()-PUBSNAP.at>7*24*H?'old':'ok'):'changed'}
+// Automatic publishing (config.autoPub): the manager's open app publishes the public copy by itself once there are
+// unpublished changes and nobody has touched the page for 3 minutes (publishing reloads the page, so never mid-work).
+let lastAct=Date.now();for(const ev of ['click','input','keydown','touchstart'])document.addEventListener(ev,()=>{lastAct=Date.now()},{capture:true,passive:true});
+setInterval(()=>{if(!cfg().autoPub||!S.isOwner||S.publicCopy||S.altView||document.hidden||!$('#modal').hidden||S.dbState!=='ok'||!Object.values(S.ready).every(Boolean))return;
+  if(Date.now()-lastAct<3*60*1000||publicStatus()!=='changed')return;lastAct=Date.now();publishPublic()},30000);
 function loadPublicCopy(){
   if(!PUBSNAP){S.dbState='none';render();return}
   const P=PUBSNAP;S.workers={};for(const [id,w] of Object.entries(P.workers||{}))S.workers[id]={...w,id,quals:[],prefs:[],unavail:w.unavail||[]};
