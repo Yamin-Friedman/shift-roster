@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs the automatic tests before every push; a failing test stops the push.
+# Turn on once per clone:  git config core.hooksPath .githooks
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if [ ! -d tools/node_modules/jsdom ]; then (cd tools && npm install --silent) || exit 1; fi
+node tests/run.js > /tmp/roster-tests.log 2>&1
+status=$?
+tail -n 1 /tmp/roster-tests.log
+if [ $status -ne 0 ]; then grep FAIL /tmp/roster-tests.log; echo "Tests failed: push stopped (full log: /tmp/roster-tests.log)"; fi
+exit $status

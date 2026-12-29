@@ -12,6 +12,7 @@ read-only public link.
 | `app/shift-roster.html` | The app. The built-in public snapshot (`<script id="pubsnap">`) is empty (`null`): no team data is included. |
 | `app/highs.js`, `app/highs.wasm` | The HiGHS solver the leave planner loads from the same folder. |
 | `CLAUDE.md` | Instructions for Claude (or another AI assistant) on how to work with the app and its data. |
+| `tests/` | Automatic tests on a made-up team (`node tests/run.js`); GitHub runs them on every push. |
 | `tools/` | Optional scripts that run the app's own code against a local copy of the database: checks, fairness totals, optimizer, patrol solver, public snapshot. |
 | `docs/architecture.html` | Diagram of the app. |
 
@@ -61,7 +62,7 @@ The app only works as a published Artifact: it keeps its data in the Artifact's 
 ## Main rules built into the app
 
 - Rest after a task: per task type (`restH`), otherwise 2× the task length (`config.restRatio`).
-  Optional preferred rest (`restPrefH`) the optimizer aims for without warning.
+  Optional preferred rest (`restPrefH`) the optimizer aims for; a soft note shows when a gap is under it.
 - Nights in a row per task type: `noNightRepeat` (never two) or `nightRunMax` (at most N).
 - Leave mornings: nobody on a task past 06:00 on the day they leave; people coming back are
   available from 10:00.
@@ -70,6 +71,20 @@ The app only works as a published Artifact: it keeps its data in the Artifact's 
 - Workers can have a join date (`start`) and a leaving date (`end`). Absences whose reason starts
   with "מחלה" show as sick in the leave views and Excel; the public view only says "לא בבסיס".
 - The leave tab and its PDF/Excel export open on the newest **approved** leave plan.
+- All dates and hours are Israel time on any device; recurring tasks keep their hours across clock changes.
+
+## Safety and the team
+
+- **History (היסטוריה)**: every manager change is logged with what it was before and after, and any action can be
+  put back (changes made again since are shown as conflicts). Kept 60 days.
+- **Backups**: a full copy of the data once a day while a manager has the app open (the last 14 are kept), one
+  before every restore, and any time on demand. A backup can be downloaded as a file and restored from one.
+- **Change notices**: the schedule screen lists the people whose shifts changed since they were last told, with a
+  ready WhatsApp message (what changed, the coming week and a personal link).
+- **Personal view**: `#me-<id>` opens one person's shifts. The device remembers what it showed last time and lists
+  what was added, cancelled or moved since; "add to calendar" saves the shifts as an `.ics` file.
+- **Health check** of the next two weeks, two-step swap suggestions, safe saves that never overwrite a change made
+  meanwhile, and an optional automatic publish of the public link.
 
 ## Tools
 

@@ -611,6 +611,15 @@ a.btn[aria-disabled="true"]{opacity:.4;pointer-events:none}
 .health .hc.b{color:var(--bad,#a3302a)}.health .hc.w{color:#9a5c08}.health .hc.ok{color:var(--ok,#23574a)}
 .health .hh{margin:12px 0 4px;font-size:13.5px}.health .hh.b{color:var(--bad,#a3302a)}.health .hh.w{color:#9a5c08}
 .health .hl{margin:0;padding-inline-start:18px;font-size:13px;line-height:1.6}
+
+.menews{background:#fff7e6;border:1px solid #e9c98a;border-radius:10px;padding:10px 14px;margin:0 0 12px}
+.menews ul{margin:6px 0 8px;padding-inline-start:18px;line-height:1.6}.menews li.rm{color:var(--bad,#a3302a)}.menews li.add{color:var(--ok,#23574a)}
+.metools{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 4px}
+.btn.sm{padding:3px 10px;font-size:12.5px}
+.notify summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.notify .nl{margin:6px 0 10px;padding-inline-start:18px;line-height:2}
+.ops{list-style:none;margin:0;padding:0}.ops>li{border-top:1px solid var(--line);padding:8px 0}.ops .oh{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.ops .oh .btn{margin-inline-start:auto}
+.ops .oi{margin:4px 0 0;padding-inline-start:18px;font-size:13px;color:var(--muted);line-height:1.6}
+.bkt{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}.bkt td,.bkt th{padding:6px 4px;border-top:1px solid var(--line);text-align:start}.bkt td.r{text-align:end;white-space:nowrap}
 </style>
 
 <div class="wrap" dir="rtl" lang="he">
@@ -627,6 +636,7 @@ a.btn[aria-disabled="true"]{opacity:.4;pointer-events:none}
       <button data-view="fair">הוגנות</button>
       <button data-view="team">צוות</button>
       <button data-view="leave">חופשות</button>
+      <button data-view="history">היסטוריה</button>
       <button data-view="settings">הגדרות</button>
       <button data-act="preview" class="pvbtn" hidden>תצוגת צופה</button>
       <button data-act="publish" class="pubbtn" hidden>פרסום לקישור הציבורי</button>
@@ -1549,6 +1559,7 @@ async function pinAndAdjust(sid,idx,wid){
 
 async function autoFill(ids,rebuild,override,msg){
   if(!guardWrite()) return;
+  if(!OP?.label)opBegin(msg||(rebuild?'שיבוץ מחדש':'שיבוץ אוטומטי'));
   const set=new Set(ids);
   // what each shift held when this run started: a save only goes through if nobody changed it in between
   const base={};for(const id of new Set([...ids,...Object.keys(override||{})]))if(S.shifts[id])base[id]=slotKey(S.shifts[id].slots);
@@ -1612,13 +1623,48 @@ function drawAltBar(){const ab=$('#altbar');if(!ab)return;const L=Object.values(
     :`<span>חלופה לבדיקה:</span>${L.map(x=>`<button class="btn" data-alt="${esc(x.id)}">הצגת ${esc(x.name||x.id)}</button>`).join('')}`;
   ab.onclick=e=>{const b=e.target.closest('button');if(!b)return;S.altView=b.dataset.alt||null;applyAlt();render()}}
 function guardWrite(){if(S.altView){toast('מוצגת חלופה לבדיקה – לקריאה בלבד. חזרו לסידור הנוכחי כדי לערוך');return false}if(!db){toast('אין חיבור לנתונים בתצוגה הזו');return false}if(!S.canWrite){toast('יש לך הרשאת צפייה בלבד');return false}return true}
+/* ---------- change history ----------
+   Every change a manager makes to people, task types, shifts, recurring tasks, leave plans and requests or the
+   settings is written to "changelog" (managers only): each document as it was before and after, grouped by action.
+   The history screen lists the actions and can put any of them back. Automatic writes (new shifts of a recurring
+   task, pictures, the team's copy of the leave plan) are not listed. Kept LOG_DAYS days. */
+const LOGCOLS={workers:'workers',tasktypes:'types',shifts:'shifts',series:'series',leaveplans:'leaveplans',leavereq:'leavereqs',config:null};
+const LOG_DAYS=60;
+let OP=null,opTimer=0,meId=null;
+const blen=s=>typeof TextEncoder!=="undefined"?new TextEncoder().encode(s).length:unescape(encodeURIComponent(s)).length;
+// JSON with sorted keys: the same document compares equal whatever order its fields come back in
+const canon=v=>Array.isArray(v)?'['+v.map(canon).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}':JSON.stringify(v??null);
+const nrm=d=>{if(!d)return 'null';const {updatedAt,id,...r}=d;return canon(r)};
+const clone=o=>o==null?null:JSON.parse(JSON.stringify(o));
+// a document as this page has it now (the real schedule, never an alternative being viewed), without its id
+function docOf(col,id){
+  if(col==='config')return id==='main'&&S.cfgDoc?clone(S.cfgDoc):null;
+  const k=LOGCOLS[col]??BK_COLS[col];if(!k)return null;const src=((k==='shifts'||k==='leaveplans')&&S.raw?.[k])||S[k]||{};
+  const d=src[id];if(!d)return null;const {id:_,...r}=d;return clone(r)}
+const newOpId=()=>'op'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+function opBegin(label){opFlush();OP={id:newOpId(),label:label||'',at:Date.now(),items:[]}}
+function opNote(col,id,before,after){
+  if(!(col in LOGCOLS))return;
+  if(!OP)OP={id:newOpId(),label:'',at:Date.now(),items:[]};
+  const ex=OP.items.find(x=>x.col===col&&x.id===id);if(ex)ex.after=clone(after);else OP.items.push({col,id,before:clone(before),after:clone(after)});
+  clearTimeout(opTimer);opTimer=setTimeout(opFlush,2500)}
+// write the action out: one document, or several parts when it is large (a document holds at most 256 KiB)
+async function opFlush(){
+  clearTimeout(opTimer);const op=OP;OP=null;if(!op||!db)return;
+  const items=op.items.filter(x=>nrm(x.before)!==nrm(x.after));if(!items.length)return;
+  const parts=[];let cur=[],sz=0;
+  for(const it of items){const n=blen(JSON.stringify(it));if(cur.length&&sz+n>170000){parts.push(cur);cur=[];sz=0}cur.push(it);sz+=n}parts.push(cur);
+  for(let i=0;i<parts.length;i++){const id=op.id+(parts.length>1?'-'+i:'');
+    try{await db.collection('changelog').doc(id).set({op:op.id,part:i,parts:parts.length,at:op.at,by:meId||'',label:op.label,items:parts[i]})}catch(e){}}}
+addEventListener('pagehide',()=>{opFlush()});document.addEventListener('visibilitychange',()=>{if(document.hidden)opFlush()});
 async function save(col,id,obj){
   if(!guardWrite()) return false;
   const {id:_,...body}=obj;if(col==='shifts')body.updatedAt=Date.now();
-  try{await db.collection(col).doc(id).set(body);return true}
+  const before=docOf(col,id);
+  try{await db.collection(col).doc(id).set(body);opNote(col,id,before,body);return true}
   catch(e){writeErr(e);return false}
 }
-async function remove(col,id){if(!guardWrite())return false;try{await db.collection(col).doc(id).delete();return true}catch(e){writeErr(e);return false}}
+async function remove(col,id){if(!guardWrite())return false;const before=docOf(col,id);try{await db.collection(col).doc(id).delete();opNote(col,id,before,null);return true}catch(e){writeErr(e);return false}}
 function writeErr(e){
   if(e?.code==='invalid_argument'&&!S.everWrote){S.canWrite=false;render();toast('השמירה נדחתה: יש לך הרשאת צפייה בלבד')}
   else if(e?.code==='quota_exceeded') toast('מאגר הנתונים מלא. מחקו משימות ישנות כדי לפנות מקום.');
@@ -1635,14 +1681,15 @@ async function saveSlots(id,expectKey,slots){
   if(!guardWrite())return 'fail';
   try{const ref=db.collection('shifts').doc(id),cur=await ref.get();if(!cur.exists)return 'gone';
     if(slotKey(cur.data().slots)!==expectKey)return 'conflict';
-    await ref.update({slots,updatedAt:Date.now()});return 'ok'}
+    const before=clone(cur.data()),upd={slots,updatedAt:Date.now()};
+    await ref.update(upd);opNote('shifts',id,before,{...before,...clone(upd)});return 'ok'}
   catch(e){writeErr(e);return 'fail'}}
 
 /* ---------- render ---------- */
 let raf=0;function render(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;draw()})}
 function draw(){
   S.resultMode=!S.isOwner||S.preview;
-  const allowed=S.resultMode?['schedule','leave']:['schedule','timeline','fair','team','leave','settings'];
+  const allowed=S.resultMode?['schedule','leave']:['schedule','timeline','fair','team','leave','history','settings'];
   document.body.classList.toggle('teamview',!!S.resultMode);
   const mg=$('#mgbtn');if(mg)mg.hidden=!(S.isOwner&&S.preview);
   if(!allowed.includes(S.view)) S.view='schedule';
@@ -1659,11 +1706,12 @@ function draw(){
   const bsc=$('#main .bscroll'),bkeep=bsc?{t:bsc.scrollTop,l:bsc.scrollLeft,k:bsc.dataset.day}:null;
   const lsc=$('#main .lvscroll'),lkeep=lsc?{t:lsc.scrollTop,l:lsc.scrollLeft,k:lsc.dataset.plan}:null;
   {const lw=leaveRoute();if(lw&&S.lvRouteSeen!==lw){S.lvRouteSeen=lw;S.view='leave';S.lvWho=lw;S.lvPubMode='cal'}}
+  {const mw=meRoute();if(mw&&S.meRouteSeen!==mw){S.meRouteSeen=mw;S.view='schedule';S.dayMode='person';S.dayPerson=mw;ls.set('dayMode','person');ls.set('dayPerson',mw)}}
   const shr=shareRoute();document.body.classList.toggle('sharemode',!!shr);
   if(shr&&S.dbState!=='none'){m.innerHTML=S.dbState==='loading'?'<div class="empty"><h3>טוען…</h3></div>':vShareDay(shr);boardScroll(bkeep);return}
   if(S.dbState==='none'){m.innerHTML=`<div class="empty"><h3>אין גישה למאגר הנתונים</h3><p>כדי לראות את סידור העבודה צריך להיות מחוברים לחשבון claude.ai. התחברו ופתחו שוב את הקישור.</p></div>`;return}
   setTimeout(()=>{boardScroll(bkeep);lvScroll(lkeep)},0);
-  m.innerHTML=(S.resultMode&&S.dbState!=='loading'?viewSwitch():pubNoteHtml())+({schedule:vSchedule,timeline:vTimeline,fair:vFair,team:vTeam,leave:vLeave,settings:vSettings}[S.view]||vSchedule)();
+  m.innerHTML=(S.resultMode&&S.dbState!=='loading'?viewSwitch():pubNoteHtml())+({schedule:vSchedule,timeline:vTimeline,fair:vFair,team:vTeam,leave:vLeave,history:vHistory,settings:vSettings}[S.view]||vSchedule)();
   if(!S.canWrite) m.querySelectorAll('[data-w]').forEach(b=>b.disabled=true);
 }
 // Calendar days on which at least one valid task STARTS (a task of an existing type with at least one person
@@ -1719,7 +1767,7 @@ function vSchedule(){
   const sum=`<div class="summary"><span><b>${list.length}</b> משימות בטווח</span><span><b>${fH(hours)}</b> שעות אדם</span>${open?`<span class="w"><b>${open}</b> משבצות לא משובצות</span>`:''}${lmc?`<span class="b"><b>${lmc}</b> שיבוצים בבוקר של יציאה לחופשה</span>`:''}${warn?`<span class="w"><b>${warn}</b> שיבוצים עם מנוחה חסרה</span>`:''}${prs?`<span class="w"><b>${prs}</b> שיבוצים עם פחות מהמנוחה הרצויה</span>`:''}${bad?`<span class="b"><b>${bad}</b> שיבוצים שגויים</span>`:''}${miss?`<span><b>${miss}</b> בקשות שלא נענו</span>`:''}</div>`;
   if(!list.length&&S.resultMode) return rangeBar(actions)+`<div class="empty"><h3>אין משימות בטווח הזה</h3></div>`;
   if(!list.length) return rangeBar(actions)+`<div class="empty"><h3>אין משימות בטווח הזה</h3><p>הוסיפו משימה חדשה, או כמה משמרות רצופות בבת אחת (למשל שמירה של 4 שעות לאורך יממה).</p><button class="btn primary" data-w data-act="newshift">משימה חדשה</button></div>`;
-  const sumShown=S.resultMode?'':sum+healthHtml(c);
+  const sumShown=S.resultMode?'':sum+healthHtml(c)+notifyHtml();
   if(S.mode==='people') return rangeBar(actions)+pubNote+sumShown+peopleView(list,c);
   const now=Date.now();const days={};
   for(const s of list){const k=dayStart(Math.max(s.start,S.start));(days[k]=days[k]||[]).push(s)}
@@ -2598,7 +2646,8 @@ function boardHtml(k){
       ${cols.map(({c,blocks})=>`<div class="bcol" style="height:${Ht}px;--c:${c}">${night}${grid}${nowY!=null?`<i class="nowline" style="top:${nowY}px"></i>`:''}${blocks}</div>`).join('')}
     </div></div></div>`;
 }
-function personHtml(k,pid){
+function personHtml(k,pid){return meNewsHtml(pid)+personHtml0(k,pid)+(S.resultMode?meToolsHtml(pid):'')}
+function personHtml0(k,pid){
   const d0=dparse(k),d1=dparse(dadd(k,1)),now=Date.now();
   const has=s=>S.types[s.typeId]&&(s.slots||[]).some(x=>x.w===pid);
   const mine=shiftsArr().filter(s=>has(s)&&s.start<d1&&s.end>d0);
@@ -2811,6 +2860,7 @@ function slotModal(sid,idx){
   dlg.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{closeModal();pinAndAdjust(sid,idx,b.dataset.pick)});
   dlg.querySelectorAll('[data-swap]').forEach(b=>b.onclick=async()=>{const x=swaps[+b.dataset.swap];closeModal();if(!x||!guardWrite())return;
     const s1=s.slots.map((y,i)=>i===idx?{...y,w:x.w.id,lk:true}:{...y}),o1=x.o.slots.map((y,i)=>i===x.j?{...y,w:x.c.id,lk:true}:{...y});
+    opBegin(`החלפה: ${x.w.name} לכאן, ${x.c.name} במקומו`);
     const r1=await saveSlots(x.o.id,slotKey(x.o.slots),o1);if(r1!=='ok'){if(r1!=='fail')toast('המשימה השנייה השתנתה בינתיים – לא בוצע');return}
     const r2=await saveSlots(sid,slotKey(s.slots),s1);
     if(r2!=='ok'){await saveSlots(x.o.id,slotKey(o1),x.o.slots);if(r2!=='fail')toast('המשמרת השתנתה בינתיים – לא בוצע');return}
@@ -3030,7 +3080,7 @@ function workerModal(wid){
     dlg.querySelector('#w-off').value=Math.round((avg-own)*2)/2};
   dlg.querySelector('[data-close2]').onclick=closeModal;
   // deleting a person: his future places are emptied and refilled by others; past ones stay in the history
-  if(ex) arm(dlg.querySelector('#w-del'),async()=>{closeModal();const now=Date.now(),name=ex.name;
+  if(ex) arm(dlg.querySelector('#w-del'),async()=>{closeModal();const now=Date.now(),name=ex.name;opBegin('מחיקת '+name);
     const hit=shiftsArr().filter(s=>s.start>now&&(s.slots||[]).some(x=>x.w===wid));
     for(const s of hit) if(!(await save('shifts',s.id,{...s,slots:s.slots.map(x=>x.w===wid?{...x,w:'',lk:false}:x)})))return;
     if(!(await remove('workers',wid)))return;
@@ -3085,7 +3135,7 @@ function typeModal(tid){
   dlg.querySelector('[data-close2]').onclick=closeModal;
   // deleting a task type: its recurring tasks and future shifts go; if it has history, the type is kept as archived
   // (hidden from new tasks and settings) so past shifts still show and count correctly
-  if(ex) arm(dlg.querySelector('#t-del'),async()=>{closeModal();const now=Date.now();
+  if(ex) arm(dlg.querySelector('#t-del'),async()=>{closeModal();const now=Date.now();opBegin('מחיקת סוג המשימה '+ex.name);
     for(const r of Object.values(S.series||{}).filter(r=>r.typeId===tid)) if(!(await remove('series',r.id)))return;
     const fut=Object.values(S.shifts).filter(s=>s.typeId===tid&&s.start>now);
     for(const s of fut) if(!(await remove('shifts',s.id)))return;
@@ -3142,6 +3192,19 @@ document.addEventListener('click',async e=>{
   if(d.act==='art-redo'){if(S.isOwner){toast('מצייר תמונות חדשות…');S.artOff=false;S.artErr=null;S.artErrShown=true;await ensureArt(d.day);toast(S.artErr?'חלק מהתמונות לא נוצרו ('+S.artErr+')':'התמונות עודכנו')}return}
   if(d.mode){S.mode=d.mode;ls.set('mode',S.mode);render();return}
   if(d.fwin){S.fairWin=d.fwin;ls.set('fairWin',S.fairWin);render();return}
+  if(d.act==='me-seen'){const pid=d.pid,to=dataTo();ls.set('seen:'+pid,{to,at:Date.now(),l:myShifts(pid,Date.now(),to).map(fpOf)});render();return}
+  if(d.act==='me-ics'){const r=icsFor(d.pid);if(!r.n){toast('אין משמרות קרובות');return}const fn=`המשמרות של ${wName(d.pid)}.ics`,blob=new Blob([r.txt],{type:'text/calendar'});
+    const dl=await window.claude?.use?.('downloads');
+    if(!dl){try{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fn;document.body.appendChild(a);a.click();a.remove();toast(`קובץ יומן עם ${r.n} משמרות`)}catch(e){toast('שמירת קבצים לא זמינה בתצוגה הזו')}return}
+    try{await dl.save({filename:fn,data:blob});toast(`נשמר קובץ יומן עם ${r.n} משמרות – פתחו אותו כדי להוסיף ליומן`)}catch(e){toast(e?.code==='declined'?'השמירה בוטלה':'השמירה לא הצליחה')}return}
+  if(d.act==='me-link'){const u=APP_URL+'#me-'+d.pid;try{await navigator.clipboard.writeText(u);toast('הקישור האישי הועתק – שמרו אותו או הוסיפו למסך הבית')}catch(e){toast(u)}return}
+  if(d.act==='nt-send'){notifySendModal(d.pid);return}
+  if(d.act==='nt-all'){const P=notifyPending();if(P.length)await notifyMark(P.map(x=>x.w.id));toast('כולם סומנו כמעודכנים');return}
+  if(d.act==='op-undo'){opRestoreModal(d.op);return}
+  if(d.act==='bk-now'){toast('שומר גיבוי…');if(await makeBackup('manual'))toast('הגיבוי נשמר');return}
+  if(d.act==='bk-dl'){backupDownload(d.bk);return}
+  if(d.act==='bk-restore'){const x=S.backups?.[d.bk];if(!x)return;toast('טוען את הגיבוי…');try{backupRestoreModal(await loadBackup(d.bk),`הגיבוי מ-${fDayS(x.at)} ${fT(x.at)}`)}catch(e){toast('הגיבוי לא נטען – ייתכן שהוא חלקי')}return}
+  if(d.act==='bk-file'){const f=$('#bk-file');if(f){f.value='';f.click()}return}
   if(d.act==='preview'){S.preview=!S.preview;render();return}
   if(d.act==='publish'){if(S.isOwner)publishModal();return}
   if(S.resultMode&&(d.slot||d.shift||d.worker||d.type||d.series||d.lcell||d.lrdel||d.lrlong||d.whatif||d.delqual||(d.act&&!['share','copy','sh-save','now','day-prev','day-next','dv-go','refresh','bmore'].includes(d.act))))return;
@@ -3183,7 +3246,7 @@ document.addEventListener('click',async e=>{
     case 'savequals':await saveQuals();break
   }
 });
-document.addEventListener('change',e=>{
+document.addEventListener('change',async e=>{
   if(e.target.id==='rday'){setStartDay(e.target.value);render()}
   if(e.target.id==='dv-day'){goDay(e.target.value)}
   if(e.target.id==='dv-who'){S.dayPerson=e.target.value;ls.set('dayPerson',S.dayPerson);render()}
@@ -3195,6 +3258,7 @@ document.addEventListener('change',e=>{
   if(e.target.dataset&&'lrd' in e.target.dataset) S.lrForm={...(S.lrForm||{}),dows:[...document.querySelectorAll('[data-lrd]:checked')].map(x=>+x.dataset.lrd)};
   if(e.target.id==='lp-sel'){S.leaveSel=e.target.value;render()}
   if(e.target.id==='fplan'){S.fairPlanned=e.target.checked;ls.set('fairPlanned',S.fairPlanned);render()}
+  if(e.target.id==='bk-file'&&e.target.files?.[0]){const f=e.target.files[0];try{const j=JSON.parse(await f.text());backupRestoreModal(j.kind==='shift-roster-backup'?j.data:j,`הקובץ ${f.name}`+(j.at?` (גיבוי מ-${fDayS(j.at)} ${fT(j.at)})`:''))}catch(err){toast('הקובץ אינו גיבוי תקין')}}
   if(e.target.id==='autopub'&&S.isOwner&&S.canWrite)saveCfg({...(S.cfgDoc||{}),autoPub:e.target.checked});
 });
 // Save qualification renames and, if a name is typed in the "new qualification" box, add it too.
@@ -3354,6 +3418,198 @@ const lastLeaveChange=()=>{let m=0;for(const p of Object.values(S.leaveplans))if
 const agoText=t=>{if(!t)return '';const m=Math.max(1,Math.round((Date.now()-t)/60000));return m<60?`לפני ${m} דק׳`:m<48*60?`לפני ${Math.round(m/60)} שע׳`:`ב-${fDayS(t)}`};
 const isRecent=t=>t&&Date.now()-t<RECENT;
 // The team's two-way switch at the top of the page: big, labelled, with when each part last changed
+
+
+/* ---------- backups ----------
+   A full copy of the data, kept in "backups" (a short list: when, what kind, how much) and "backupparts" (the copy
+   itself, as text cut into parts small enough for a document); managers only. The manager's open app makes one a
+   day; one is also made just before any restore. Alternatives being compared, pictures and the team's copy of the
+   leave plan are left out: the app makes them again. */
+const BK_COLS={workers:'workers',tasktypes:'types',shifts:'shifts',series:'series',leaveplans:'leaveplans',leavereq:'leavereqs'};
+const BK_KEEP=14;let bkBusy=false;
+function backupData(){const d={};
+  for(const [c,k] of Object.entries(BK_COLS)){const src=((k==='shifts'||k==='leaveplans')&&S.raw?.[k])||S[k]||{};d[c]={};for(const [id,x] of Object.entries(src)){const {id:_,...r}=x;d[c][id]=clone(r)}}
+  d.config=S.cfgDoc?{main:clone(S.cfgDoc)}:{};return d}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// one write, waiting and trying again while the database asks to slow down
+async function putRetry(fn){for(let i=0;;i++){try{await fn();return true}catch(e){if(e?.code==='resource_exhausted'||e?.code==='unavailable'){if(i>=5)throw e;await sleep(800*2**i)}else throw e}}}
+async function makeBackup(kind){
+  if(bkBusy||!db||!S.isOwner||S.publicCopy||S.altView||!Object.values(S.ready).every(Boolean))return false;bkBusy=true;
+  try{const data=backupData(),txt=JSON.stringify(data),id='bk'+Date.now(),parts=[];for(let i=0;i<txt.length;i+=60000)parts.push(txt.slice(i,i+60000));
+    for(let i=0;i<parts.length;i++)await putRetry(()=>db.collection('backupparts').doc(id+'-'+i).set({b:id,i,t:parts[i]}));
+    const counts=Object.fromEntries(Object.entries(data).map(([c,o])=>[c,Object.keys(o).length]));
+    await putRetry(()=>db.collection('backups').doc(id).set({at:Date.now(),kind,by:meId||'',parts:parts.length,bytes:txt.length,counts}));
+    S.backups={...(S.backups||{}),[id]:{id,at:Date.now(),kind,parts:parts.length,counts}};
+    await pruneBackups();return true}
+  catch(e){if(kind!=='auto')writeErr(e);return false}finally{bkBusy=false}}
+async function pruneBackups(){const all=Object.values(S.backups||{}).sort((a,b)=>b.at-a.at);
+  const keep=new Set([...all.filter(x=>x.kind==='auto').slice(0,BK_KEEP),...all.filter(x=>x.kind==='manual').slice(0,10),...all.filter(x=>x.kind==='pre').slice(0,5)].map(x=>x.id));
+  for(const x of all)if(!keep.has(x.id)){try{for(let i=0;i<(x.parts||0);i++)await putRetry(()=>db.collection('backupparts').doc(x.id+'-'+i).delete());await db.collection('backups').doc(x.id).delete()}catch(e){}}}
+async function loadBackup(id){const x=S.backups?.[id];if(!x)throw new Error('missing');let t='';
+  for(let i=0;i<x.parts;i++){const d=await db.collection('backupparts').doc(id+'-'+i).get();if(!d.exists)throw new Error('part');t+=d.data().t}
+  return JSON.parse(t)}
+// what restoring a copy would change, collection by collection
+function backupDiff(data){const out={};
+  for(const c of [...Object.keys(BK_COLS),'config']){const want=data[c]||{},cur={};
+    if(c==='config'){if(S.cfgDoc)cur.main=S.cfgDoc}else{const k=BK_COLS[c],src=((k==='shifts'||k==='leaveplans')&&S.raw?.[k])||S[k]||{};Object.assign(cur,src)}
+    const put=Object.keys(want).filter(id=>nrm(cur[id])!==nrm(want[id])),del=Object.keys(cur).filter(id=>!(id in want));
+    out[c]={put,del,add:put.filter(id=>!cur[id]).length}}
+  return out}
+const BK_HE={workers:'אנשים',tasktypes:'סוגי משימות',shifts:'משמרות',series:'משימות מתמשכות',leaveplans:'תוכניות חופשה',leavereq:'בקשות חופשה',config:'הגדרות'};
+function backupRestoreModal(data,label){
+  if(!data||typeof data!=='object'||!data.workers||!data.shifts){toast('הקובץ אינו גיבוי של הסידור');return}
+  const df=backupDiff(data),cols=Object.keys(df).filter(c=>df[c].put.length||df[c].del.length);
+  if(!cols.length){toast('הגיבוי זהה למצב הנוכחי – אין מה לשחזר');return}
+  const dlg=openModal('שחזור גיבוי',`<p style="margin-top:0">${esc(label)}</p><p class="hint">בחרו מה להחזיר למצב שבגיבוי. לפני השחזור נשמר גיבוי של המצב הנוכחי, והשחזור עצמו נרשם בהיסטוריה וניתן להחזרה.</p>
+    <div class="chk" style="flex-direction:column">${cols.map(c=>{const x=df[c],ch=x.put.length-x.add;return `<label><input type="checkbox" data-bc="${c}" checked> ${BK_HE[c]}: ${[ch?ch+' ישתנו':'',x.add?x.add+' יחזרו':'',x.del.length?x.del.length+' יימחקו (נוספו אחרי הגיבוי)':''].filter(Boolean).join(', ')}</label>`}).join('')}</div>
+    <span class="muted" id="br-msg" role="status"></span>`,
+    `<span></span><div class="r"><button class="btn" data-close2>ביטול</button><button class="btn primary" id="br-go">שחזור</button></div>`);
+  dlg.querySelector('[data-close2]').onclick=closeModal;
+  dlg.querySelector('#br-go').onclick=async()=>{const pick=[...dlg.querySelectorAll('[data-bc]:checked')].map(x=>x.dataset.bc);if(!pick.length)return;
+    const msg=dlg.querySelector('#br-msg'),btn=dlg.querySelector('#br-go');btn.disabled=true;msg.textContent='שומר גיבוי של המצב הנוכחי…';
+    if(!(await makeBackup('pre'))){msg.textContent='לא הצלחתי לשמור גיבוי של המצב הנוכחי – השחזור לא בוצע';btn.disabled=false;return}
+    const r=await restoreBackup(data,pick,label,(n,t)=>{msg.textContent=`משחזר… ${n}/${t}`});
+    closeModal();toast(r.fail?`השחזור נעצר אחרי ${r.done} מתוך ${r.total}. אפשר להריץ אותו שוב.`:`שוחזר: ${r.done} מסמכים`)}}
+async function restoreBackup(data,cols,label,progress){
+  if(!guardWrite())return {done:0,total:0,fail:true};
+  const df=backupDiff(data),todo=[];for(const c of cols){for(const id of df[c].put)todo.push([c,id,data[c][id]]);for(const id of df[c].del)todo.push([c,id,null])}
+  opBegin('שחזור גיבוי: '+label);let done=0,fail=false;S.restoring=true;
+  try{for(const [c,id,body] of todo){const before=docOf(c,id);
+      try{await putRetry(()=>body?db.collection(c).doc(id).set(clone(body)):db.collection(c).doc(id).delete());opNote(c,id,before,body);done++}
+      catch(e){writeErr(e);fail=true;break}
+      if(progress&&done%10===0)progress(done,todo.length);await sleep(40)}}
+  finally{S.restoring=false}
+  await opFlush();return {done,total:todo.length,fail}}
+async function backupDownload(id){const dl=await window.claude?.use?.('downloads');if(!dl){toast('שמירת קבצים לא זמינה בתצוגה הזו');return}
+  try{const data=id?await loadBackup(id):backupData(),at=id?S.backups[id].at:Date.now(),d=new ZD(at);
+    await dl.save({filename:`גיבוי סידור ${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}.json`,data:new Blob([JSON.stringify({kind:'shift-roster-backup',v:1,at,data})],{type:'application/json'})});toast('הגיבוי נשמר כקובץ')}
+  catch(e){toast(e?.code==='declined'?'השמירה בוטלה':'ההורדה לא הצליחה')}}
+// housekeeping in the manager's open app: the daily backup, old history entries, the starting point for change notices
+let hkLogPruned=false;
+async function housekeeping(){
+  if(!db||!S.isOwner||S.publicCopy||S.altView||S.restoring||document.hidden||!Object.values(S.ready).every(Boolean))return;
+  if(S.bkReady&&!bkBusy){const last=Math.max(0,...Object.values(S.backups||{}).map(x=>x.at||0));if(Date.now()-last>20*H)await makeBackup('auto')}
+  if(S.clogReady&&!hkLogPruned){hkLogPruned=true;const cut=Date.now()-LOG_DAYS*24*H;
+    try{const q=await db.collection('changelog').where('at','<',cut).limit(200).get();for(const d of q.docs)await putRetry(()=>db.collection('changelog').doc(d.id).delete())}catch(e){}}
+  if(S.notifyReady&&!S.notify){const doc={at:Date.now(),base:notifyBaseAll()};try{await db.collection('notify').doc('main').set(doc);S.notify=doc}catch(e){}}}
+
+
+/* ---------- personal view: "my shifts", what changed since my last visit, my calendar ----------
+   #me-<id> opens the team view straight on one person's shifts (the link in change notices). The device remembers
+   the shifts it last showed that person (localStorage), so the next visit can say what was added, cancelled or moved.
+   The comparison covers only the days both visits could see. */
+const meRoute=()=>{const m=/^#me-([A-Za-z0-9]+)$/.exec(location.hash||'');return m?m[1]:null};
+const dataTo=()=>S.publicCopy&&PUBSNAP?PUBSNAP.to:Date.now()+14*24*H;
+const fpOf=s=>[s.id,s.typeId,s.start,s.end,typeOf(s).name||''].join('|');
+function myShifts(pid,from,to){return shiftsArr().filter(s=>S.types[s.typeId]&&s.end>from&&s.start<to&&(s.slots||[]).some(x=>x.w===pid))}
+// differences between two lists of fpOf strings, for shifts not over yet and starting before lim
+function shiftDiff(oldL,curL,now,lim){const P=x=>{const [id,t,s,e,n]=x.split('|');return {id,t,s:+s,e:+e,n}};
+  const o=new Map((oldL||[]).map(P).filter(x=>x.e>now&&x.s<lim).map(x=>[x.id,x])),c=new Map((curL||[]).map(P).filter(x=>x.e>now&&x.s<lim).map(x=>[x.id,x]));
+  const lab=x=>`${fDayS(x.s)} ${fT(x.s)}–${fT(x.e)} ${x.n||'משימה'}`,out=[];
+  for(const [id,x] of c)if(!o.has(id))out.push({k:'add',at:x.s,t:'נוספה: '+lab(x)});
+    else{const y=o.get(id);if(y.s!==x.s||y.e!==x.e)out.push({k:'mv',at:x.s,t:`שונתה: ${lab(y)} ← ${fT(x.s)}–${fT(x.e)}${dkey(y.s)!==dkey(x.s)?' ב-'+fDayS(x.s):''}`})}
+  for(const [id,y] of o)if(!c.has(id))out.push({k:'rm',at:y.s,t:'בוטלה: '+lab(y)});
+  return out.sort((a,b)=>a.at-b.at)}
+function meNewsHtml(pid){if(!S.resultMode)return '';const now=Date.now(),to=dataTo(),key='seen:'+pid,seen=ls.get(key,null),cur=myShifts(pid,now,to).map(fpOf);
+  if(!seen||!Array.isArray(seen.l)){ls.set(key,{to,at:now,l:cur});return ''}
+  const d=shiftDiff(seen.l,cur,now,Math.min(seen.to||0,to));
+  if(!d.length){if(cur.join()!==seen.l.join()||to>seen.to)ls.set(key,{to,at:now,l:cur});return ''}
+  return `<div class="menews" role="status"><b>מאז הביקור הקודם (${agoText(seen.at)}) השתנו המשמרות שלך:</b><ul>${d.map(x=>`<li class="${x.k}">${esc(x.t)}</li>`).join('')}</ul><button class="btn sm" data-act="me-seen" data-pid="${pid}">הבנתי</button></div>`}
+function meToolsHtml(pid){return `<div class="metools"><button class="btn sm" data-act="me-ics" data-pid="${pid}">הוספת המשמרות שלי ליומן</button>${APP_URL?`<button class="btn sm" data-act="me-link" data-pid="${pid}">הקישור האישי שלי</button>`:''}</div>`}
+const icsT=t=>{const d=new Date(t);return d.getUTCFullYear()+pad(d.getUTCMonth()+1)+pad(d.getUTCDate())+'T'+pad(d.getUTCHours())+pad(d.getUTCMinutes())+'00Z'};
+const icsEsc=s=>String(s||'').replace(/[\\;,]/g,m=>'\\'+m).replace(/\n/g,'\\n');
+function icsFor(pid){const now=Date.now(),L=myShifts(pid,now-24*H,dataTo()+60*24*H);
+  const ev=L.map(s=>{const o=(s.slots||[]).filter(x=>x.w&&x.w!==pid).map(x=>wName(x.w));
+    return ['BEGIN:VEVENT','UID:'+s.id+'@shift-roster','DTSTAMP:'+icsT(now),'DTSTART:'+icsT(s.start),'DTEND:'+icsT(s.end),'SUMMARY:'+icsEsc(typeOf(s).name),
+      ...(o.length||s.note?['DESCRIPTION:'+icsEsc([o.length?'עם '+o.join(', '):'',s.note||''].filter(Boolean).join('\n'))]:[]),'END:VEVENT'].join('\r\n')});
+  return {n:L.length,txt:['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//shift-roster//he','CALSCALE:GREGORIAN','METHOD:PUBLISH','X-WR-CALNAME:'+icsEsc('המשמרות שלי'),...ev,'END:VCALENDAR'].join('\r\n')+'\r\n'}}
+
+/* Change notices (managers): who has had shifts added, cancelled or moved since he was last told. The starting point
+   is kept in "notify/main" (managers only): for each person, the shifts he was last told about. Sending him a notice
+   (WhatsApp or copied text) moves his starting point to now. */
+const notifyTo=()=>Date.now()+14*24*H;
+function notifyBaseAll(){const now=Date.now(),to=notifyTo(),b={};for(const w of activeArr())b[w.id]={to,l:myShifts(w.id,now,to).map(fpOf)};return b}
+function notifyPending(){if(!S.notify)return [];const now=Date.now(),to=notifyTo(),out=[];
+  for(const w of workArr()){const base=S.notify.base?.[w.id]||{to:(S.notify.at||now)+14*24*H,l:[]};
+    const d=shiftDiff(base.l,myShifts(w.id,now,to).map(fpOf),now,Math.min(base.to||0,to));if(d.length)out.push({w,d})}
+  return out}
+function notifyMsg(w,d){const now=Date.now(),L=myShifts(w.id,now,now+7*24*H);
+  return [`${w.name}, היו שינויים במשמרות שלך:`,...d.map(x=>'• '+x.t),'','המשמרות שלך בשבוע הקרוב:',...(L.length?L.map(s=>`• ${fDayS(s.start)} ${fT(s.start)}–${fT(s.end)} ${typeOf(s).name}`):['אין משמרות.']),
+    ...(APP_URL?['','המשמרות שלך בלוח: '+APP_URL+'#me-'+w.id]:[])].join('\n')}
+async function notifyMark(ids){const now=Date.now(),to=notifyTo(),base={};for(const id of ids)base[id]={to,l:myShifts(id,now,to).map(fpOf)};
+  try{await db.collection('notify').doc('main').update({base});S.notify={...S.notify,base:{...(S.notify?.base||{}),...base}};render()}catch(e){writeErr(e)}}
+function notifyHtml(){if(!S.isOwner||S.preview||S.altView||!S.notifyReady)return '';const P=notifyPending();if(!P.length)return '';
+  return `<details class="panel notify"><summary><b>עדכון הצוות על שינויים</b> <span class="hc w"><b>${P.length}</b> אנשים עם שינויים במשמרות שעוד לא נמסרו להם</span></summary>
+    <p class="hint">לכל אחד: הודעה עם מה שהשתנה ועם המשמרות שלו בשבוע הקרוב${APP_URL?' וקישור אישי':''}. אחרי השליחה הוא יורד מהרשימה עד השינוי הבא.${publicStatus()==='changed'?' <b>הקישור הציבורי עוד לא עודכן</b> – פרסמו לפני ששולחים.':''}</p>
+    <ul class="nl">${P.map(({w,d})=>`<li><b>${esc(w.name)}</b> <span class="muted">${d.length} שינויים</span> <button class="btn sm" data-act="nt-send" data-pid="${w.id}">הודעה…</button></li>`).join('')}</ul>
+    <button class="btn sm" data-act="nt-all" data-w>סימון כולם כמעודכנים</button></details>`}
+function notifySendModal(pid){const p=notifyPending().find(x=>x.w.id===pid);if(!p){toast('אין שינויים שלא נמסרו');return}
+  const msg=notifyMsg(p.w,p.d);
+  const dlg=openModal('הודעה ל'+p.w.name,`<label class="f">ההודעה<textarea rows="12" readonly style="width:100%;font:inherit;line-height:1.5">${esc(msg)}</textarea></label><span class="muted" id="nt-msg" role="status"></span>`,
+    `<a class="btn primary" id="nt-wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">פתיחה בוואטסאפ</a><button class="btn" id="nt-copy">העתקה</button><button class="btn" id="nt-done">סימון כנמסר</button>`);
+  const done=()=>notifyMark([pid]);
+  dlg.querySelector('#nt-wa').onclick=()=>{done();setTimeout(closeModal,300)};
+  dlg.querySelector('#nt-done').onclick=()=>{done();closeModal()};
+  dlg.querySelector('#nt-copy').onclick=async()=>{const m=dlg.querySelector('#nt-msg');try{await navigator.clipboard.writeText(msg);m.textContent='הועתק';done()}catch(e){dlg.querySelector('textarea').select();m.textContent='ההעתקה לא זמינה כאן – ההודעה מסומנת, העתיקו אותה ידנית'}}}
+
+/* ---------- the history screen ---------- */
+const FIELD_HE={name:'שם',quals:'הכשרות',active:'פעיל',noShifts:'מחוץ לסידור',noLeave:'בלי חופשות',start:'הצטרפות',end:'עזיבה',unavail:'היעדרויות',prefs:'העדפות',
+  offsetHours:'שעות קיזוז',note:'הערה',durH:'משך',slots:'משבצות',weight:'משקל',restH:'מנוחה',restPrefH:'מנוחה רצויה',noNightRepeat:'לילות ברצף',nightRunMax:'לילות ברצף',
+  exclQ:'הכשרות חסומות',color:'צבע',archived:'נמחק',everyH:'תדירות',win:'שעות',skip:'משמרות שבוטלו',exclude:'החרגות',dowSlots:'משבצות לפי יום',typeId:'סוג',
+  off:'ימי חופש',status:'סטטוס',days:'ימים',minPresent:'מינימום נוכחים',minQual:'מינימום הכשרות',pins:'קביעות',quals_:'',restRatio:'יחס מנוחה',prefTol:'סבילות',autoPub:'פרסום אוטומטי'};
+function changedFields(a,b){const ks=new Set([...Object.keys(a||{}),...Object.keys(b||{})]);ks.delete('updatedAt');ks.delete('createdAt');ks.delete('solvedAt');
+  return [...ks].filter(k=>canon(a?.[k])!==canon(b?.[k])).map(k=>FIELD_HE[k]||k).filter((x,i,l)=>x&&l.indexOf(x)===i)}
+function describeItem(it){
+  const b=it.before,a=it.after,d=a||b||{};
+  if(it.col==='shifts'){const t=(S.types[d.typeId]?.name)||'משימה',when=isFinite(d.start)?`${fDayS(d.start)} ${fT(d.start)}`:'';const head=`${t} ${when}`;
+    if(!b)return head+': נוספה';if(!a)return head+': נמחקה';
+    const out=[];if(b.start!==a.start||b.end!==a.end)out.push(`שעות ${fT(b.start)}–${fT(b.end)} ← ${fT(a.start)}–${fT(a.end)}`);
+    const n=Math.max(b.slots?.length||0,a.slots?.length||0);
+    for(let i=0;i<n;i++){const x=b.slots?.[i]?.w||'',y=a.slots?.[i]?.w||'';if(x!==y)out.push(x&&y?`${wName(y)} במקום ${wName(x)}`:y?`${wName(y)} שובץ`:`${wName(x)} הוסר`)}
+    if(!out.length){const f=changedFields(b,a).filter(x=>x!=='משבצות');out.push(f.length?'שונו: '+f.join(', '):'נעילה')}
+    return head+': '+out.join(' · ')}
+  const nm=it.col==='workers'?(d.name||'אדם'):it.col==='tasktypes'?'סוג משימה '+(d.name||''):it.col==='series'?'משימה מתמשכת '+(S.types[d.typeId]?.name||''):
+    it.col==='leaveplans'?'תוכנית חופשות '+(d.name||''):it.col==='leavereq'?'בקשת חופשה של '+(S.workers[d.w]?.name||''):'הגדרות';
+  const fem=!['workers','tasktypes','config'].includes(it.col);
+  if(!b)return nm+': '+(fem?'נוספה':'נוסף');if(!a)return nm+': '+(fem?'נמחקה':'נמחק');
+  const f=changedFields(b,a);return nm+': שונו '+(f.join(', ')||'פרטים')}
+// all parts of each logged action, newest first
+function opsList(){const m=new Map();for(const d of S.clog||[]){const k=d.op||d._id;if(!m.has(k))m.set(k,{id:k,at:d.at,by:d.by,label:d.label,parts:d.parts||1,docs:[]});m.get(k).docs.push(d)}
+  return [...m.values()].map(o=>({...o,items:o.docs.sort((a,b)=>(a.part||0)-(b.part||0)).flatMap(d=>d.items||[]),whole:o.docs.length>=o.parts})).sort((a,b)=>b.at-a.at)}
+const opTitle=o=>o.label||(o.items.length===1?describeItem(o.items[0]).split(': ')[0]:o.items.every(x=>x.col==='shifts')?`${o.items.length} שינויים במשמרות`:`${o.items.length} שינויים`);
+// Put one action back: every document it changed returns to how it was before. A document that someone changed
+// again afterwards is a conflict: it is left as it is unless mode is 'all'. The restore is itself logged (and can be
+// put back in turn).
+async function restoreOp(o,mode){
+  const items=o.items.slice().reverse(),conf=items.filter(it=>nrm(docOf(it.col,it.id))!==nrm(it.after));
+  if(conf.length&&!mode)return {conflicts:conf};
+  if(!guardWrite())return {done:0,skipped:0,fail:true};
+  opBegin('החזרה: '+opTitle(o));let done=0,skipped=0,fail=false;
+  for(const it of items){if(mode!=='all'&&conf.includes(it)){skipped++;continue}
+    if(nrm(docOf(it.col,it.id))===nrm(it.before)){done++;continue}
+    const ok=it.before?await save(it.col,it.id,clone(it.before)):await remove(it.col,it.id);if(ok)done++;else{fail=true;break}}
+  await opFlush();return {done,skipped,fail}}
+function opRestoreModal(id){const o=opsList().find(x=>x.id===id);if(!o)return;
+  if(!o.whole){toast('הפעולה עוד נטענת – נסו שוב בעוד רגע');return}
+  const conf=o.items.filter(it=>nrm(docOf(it.col,it.id))!==nrm(it.after));
+  const li=l=>`<ul class="hl">${l.slice(0,12).map(it=>`<li>${esc(describeItem(it))}</li>`).join('')}${l.length>12?`<li class="muted">ועוד ${l.length-12}</li>`:''}</ul>`;
+  const dlg=openModal('החזרת שינוי',`<p style="margin-top:0"><b>${esc(opTitle(o))}</b> · ${fDayS(o.at)} ${fT(o.at)}</p><p class="hint">כל מה שהפעולה הזו שינתה יחזור למצב שלפניה:</p>${li(o.items)}
+    ${conf.length?`<p class="hint" style="color:var(--bad,#a3302a)">${conf.length} מהם שונו שוב מאז. "רק מה שלא השתנה" משאיר אותם כמו שהם עכשיו; "הכול" מחזיר גם אותם ומבטל את השינויים המאוחרים בהם:</p>${li(conf)}`:''}`,
+    `<span></span><div class="r"><button class="btn" data-close2>ביטול</button>${conf.length?`<button class="btn" id="or-safe">רק מה שלא השתנה</button><button class="btn primary" id="or-all">הכול</button>`:`<button class="btn primary" id="or-all">החזרה</button>`}</div>`);
+  dlg.querySelector('[data-close2]').onclick=closeModal;
+  const go=async mode=>{closeModal();toast('מחזיר…');const r=await restoreOp(o,mode);if(!r.fail)toast(`הוחזר: ${r.done} שינויים${r.skipped?` · ${r.skipped} שהשתנו מאז נשארו כמו שהם`:''}`)};
+  dlg.querySelector('#or-all').onclick=()=>go('all');const sb=dlg.querySelector('#or-safe');if(sb)sb.onclick=()=>go('safe')}
+function vHistory(){
+  const bks=Object.values(S.backups||{}).sort((a,b)=>b.at-a.at),ops=opsList().slice(0,150);
+  const kindHe={auto:'יומי',manual:'ידני',pre:'לפני שחזור'};
+  const bk=`<section class="panel"><h3>גיבויים</h3><p class="h">פעם ביום, כשהאפליקציה פתוחה אצל מנהל, נשמר גיבוי מלא של הנתונים (אנשים, משימות, משמרות, חופשות, בקשות והגדרות). נשמרים ${BK_KEEP} הגיבויים היומיים האחרונים. כדאי להוריד מדי פעם גיבוי כקובץ ולשמור אותו מחוץ לאפליקציה.</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" data-act="bk-now" data-w>גיבוי עכשיו</button><button class="btn" data-act="bk-file" data-w>שחזור מקובץ…</button><input type="file" id="bk-file" accept=".json,application/json" hidden></div>
+    ${!S.bkReady?'<p class="muted">טוען…</p>':bks.length?`<table class="bkt"><thead><tr><th>מתי</th><th>סוג</th><th>תוכן</th><th></th></tr></thead><tbody>${bks.map(x=>`<tr><td class="mono">${fDayS(x.at)} ${fT(x.at)}</td><td>${kindHe[x.kind]||x.kind||''}</td><td class="muted">${x.counts?`${x.counts.workers||0} אנשים · ${x.counts.shifts||0} משמרות · ${(x.counts.leaveplans||0)} תוכניות חופשה`:''}</td>
+      <td class="r"><button class="btn sm" data-act="bk-dl" data-bk="${x.id}">הורדה</button> <button class="btn sm" data-act="bk-restore" data-bk="${x.id}" data-w>שחזור…</button></td></tr>`).join('')}</tbody></table>`:'<p class="muted">עדיין אין גיבויים. הראשון יישמר בעוד רגע.</p>'}</section>`;
+  const opsH=`<section class="panel" style="margin-top:14px"><h3>היסטוריית שינויים</h3><p class="h">כל שינוי שמנהל עשה ב-${LOG_DAYS} הימים האחרונים, החדש למעלה. "החזרה" מחזירה את מה שהפעולה שינתה למצב שלפניה.</p>
+    ${!S.clogReady?'<p class="muted">טוען…</p>':ops.length?`<ul class="ops">${ops.map(o=>`<li><div class="oh"><span class="mono">${fDayS(o.at)} ${fT(o.at)}</span> <b>${esc(opTitle(o))}</b> <span class="muted">${o.by&&o.by===meId?'· אתה':o.by?'· מנהל אחר':''}</span><button class="btn sm" data-act="op-undo" data-op="${o.id}" data-w>החזרה</button></div>
+      <ul class="oi">${o.items.slice(0,6).map(it=>`<li>${esc(describeItem(it))}</li>`).join('')}${o.items.length>6?`<li class="muted">ועוד ${o.items.length-6}</li>`:''}</ul></li>`).join('')}</ul>`:'<p class="muted">עדיין אין שינויים רשומים. מעכשיו כל שינוי יירשם כאן.</p>'}</section>`;
+  return bk+opsH}
 function viewSwitch(){
   const tt=lastTaskChange(),lt=lastLeaveChange();
   const card=(v,ic,title,sub,t)=>`<button class="vsw ${S.view===v?'on':''}" data-view="${v}" aria-pressed="${S.view===v}">
@@ -3431,6 +3687,7 @@ function publishModal(){
    `<span></span><div class="r"><button class="btn" data-close2>ביטול</button><button class="btn primary" id="pub-go">פרסום עכשיו</button></div>`);
   dlg.querySelector('[data-close2]').onclick=closeModal;dlg.querySelector('#pub-go').onclick=publishPublic}
 async function publishPublic(){
+  await opFlush();
   if(S.altView){toast('מוצגת חלופה לבדיקה – חזרו לסידור הנוכחי לפני פרסום');return}
   const art=await window.claude?.use?.('artifact');
   if(!art){toast('הפרסום לא זמין בתצוגה הזו');return}
@@ -3453,7 +3710,7 @@ render();
   // stop them writing, or reading leave requests and the ongoing-task setup, whatever their sharing level).
   // managers = the owner and anyone the owner gave edit access (Editor) in the Share menu; the database rules
   // ("admin" level) give exactly the same people write access and access to leave requests and plans
-  try{const u=await window.claude.use('user');S.isOwner=!!(u&&((await u.isOwner())||(u.canEdit?await u.canEdit():false)))}catch{S.isOwner=false}
+  try{const u=await window.claude.use('user');S.isOwner=!!(u&&((await u.isOwner())||(u.canEdit?await u.canEdit():false)));try{meId=u?.id?await u.id():null}catch{}}catch{S.isOwner=false}
   S.canWrite=S.isOwner;S.preview=S.isOwner;S.resultMode=true;render();
   const allReady=()=>Object.values(S.ready).every(Boolean);
   const timer=setTimeout(()=>{if(!allReady()){S.loadNote='הנתונים עדיין לא נטענו – ייתכן שאין חיבור. מה שמוצג עשוי להיות לא עדכני.';render()}},10000);
@@ -3464,6 +3721,10 @@ render();
   sub('workers','workers');sub('tasktypes','types');sub('shifts','shifts');sub('art','art');
   if(S.isOwner){db.collection('alts').onSnapshot(snap=>{const o={};snap.docs.forEach(d=>o[d.id]={...d.data(),id:d.id});S.alts=o;if(S.altView&&!o[S.altView])S.altView=null;applyAlt();S.ver++;render()},()=>{});
     sub('leaveplans','leaveplans');sub('leavereq','leavereqs');sub('series','series');
+    db.collection('changelog').orderBy('at','desc').limit(400).onSnapshot(snap=>{S.clog=snap.docs.map(d=>({...d.data(),_id:d.id}));S.clogReady=true;if(S.view==='history')render()},()=>{S.clogReady=true});
+    db.collection('backups').onSnapshot(snap=>{const o={};snap.docs.forEach(d=>o[d.id]={...d.data(),id:d.id});S.backups=o;if(!snap.metadata.fromCache)S.bkReady=true;if(S.view==='history')render()},()=>{});
+    db.doc('notify/main').onSnapshot(d=>{if(d.metadata?.fromCache&&!d.exists)return;S.notify=d.exists?d.data():null;S.notifyReady=true;render()},()=>{});
+    setTimeout(housekeeping,20000);setInterval(housekeeping,10*60*1000);
     db.collection('leavepub').onSnapshot(snap=>{const o={};snap.docs.forEach(d=>o[d.id]={...d.data(),id:d.id});S.leavepub=o;if(!snap.metadata.fromCache)S.leavepubReady=true;setTimeout(syncLeavePub,1200)},()=>{});
   }else{sub('leavepub','leaveplans');S.ready.leavereqs=true;S.ready.series=true}
   setInterval(ensureSeries,30*60*1000);

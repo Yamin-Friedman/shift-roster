@@ -28,7 +28,11 @@ When the user asks to set up their own copy (or has no artifact link yet), do th
       {"path": "leavereq", "read": "admin", "write": "admin"},
       {"path": "series", "read": "admin", "write": "admin"},
       {"path": "leaveplans", "read": "admin", "write": "admin"},
-      {"path": "alts", "read": "admin", "write": "admin"}]}}
+      {"path": "alts", "read": "admin", "write": "admin"},
+      {"path": "changelog", "read": "admin", "write": "admin"},
+      {"path": "backups", "read": "admin", "write": "admin"},
+      {"path": "backupparts", "read": "admin", "write": "admin"},
+      {"path": "notify", "read": "admin", "write": "admin"}]}}
    ```
 2. Set `const APP_URL=''` in `app/shift-roster.html` to the new artifact's link and republish to the
    same URL (personal leave links in messages use it). Don't commit that change back to a shared repo.
@@ -60,9 +64,15 @@ When the user asks to set up their own copy (or has no artifact link yet), do th
 | `leaveplans` | leave plan | `name`, `status` (`approved` applies to the schedule), `start`, `days`, `off` {workerId: [dates]}, `minPresent`, `minQual`, `pins`, `maxGap`, … |
 | `leavereq` | leave request | `w`, `from`/`to` or `dow`, `kind`, `note` |
 | `leavepub`, `alts`, `art` | | mirror of the approved plan for the team, alternative schedules, artwork |
+| `changelog` | one manager action (or one part of a large one) | `op`, `part`, `parts`, `at`, `by` (user id), `label`, `items` [{`col`,`id`,`before`,`after`}] — the history screen; kept 60 days |
+| `backups` / `backupparts` | daily full copy / its text in parts | `at`, `kind` (`auto`, `manual`, `pre` = just before a restore), `parts`, `counts` / `b`, `i`, `t` |
+| `notify` | `main` only | `at`, `base` {workerId: {`to`, `l`: ["id\|typeId\|start\|end\|name"]}} — the shifts each person was last told about |
 
 Access rules: everyone with the link can read the root collections; only the owner/editors write.
-`leavereq`, `series`, `leaveplans`, `alts` are managers-only.
+`leavereq`, `series`, `leaveplans`, `alts`, `changelog`, `backups`, `backupparts`, `notify` are managers-only.
+
+Writes made through the database tools (not the app) are not in the app's history screen. Before a large change
+made that way, make a backup: open the app's **היסטוריה** screen and press **גיבוי עכשיו** (or ask the manager to).
 
 ## Rules for changing data
 
@@ -123,6 +133,15 @@ Fill this in for your team. These are examples of the kind of rule that belongs 
 - Max 2 of a certain task in a row.
 - No half weekends: Friday and Saturday off always go to the same person.
 - People who prefer to work together.
+
+## Automatic tests
+
+`node tests/run.js` (after `npm install --prefix tools`) runs the app on a made-up team (`tests/fixture.js`) as a
+manager under three device time zones, then as a team member and as a public-link visitor, and checks scheduling,
+rest and leave rules, series ends, clock changes, safe saves, history and restore, backups, change notices and the
+personal view. GitHub runs it on every push (`.github/workflows/tests.yml`); `git config core.hooksPath .githooks`
+runs it before each push from your machine too. Add a check to `tests/suite.js` with every fix. Never put real
+team data in the tests.
 
 ## Tools (optional, for Claude Code or any machine with Node and Python)
 
